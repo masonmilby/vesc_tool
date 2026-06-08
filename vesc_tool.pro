@@ -233,6 +233,7 @@ SOURCES += main.cpp\
     startupwizard.cpp \
     utility.cpp \
     tcpserversimple.cpp \
+    httpstatsserver.cpp \
     hexfile.cpp
 
 HEADERS  += mainwindow.h \
@@ -256,6 +257,7 @@ HEADERS  += mainwindow.h \
     startupwizard.h \
     utility.h \
     tcpserversimple.h \
+    httpstatsserver.h \
     hexfile.h
 
 unix: {

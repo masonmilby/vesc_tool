@@ -305,6 +305,8 @@ int main(int argc, char *argv[])
     bool useTcp = false;
     bool retryConn = false;
     int tcpPort = 65102;
+    int statsPort = 65103;
+    bool useStats = false;
     QString loadQml = "";
     bool qmlAutoConn = false;
     bool qmlFullscreen = false;
@@ -384,6 +386,15 @@ int main(int argc, char *argv[])
                 i++;
                 tcpPort = args.at(i).toInt();
                 useTcp = true;
+                found = true;
+            }
+        }
+
+        if (str == "--statsServer") {
+            if ((i + 1) < args.size()) {
+                i++;
+                statsPort = args.at(i).toInt();
+                useStats = true;
                 found = true;
             }
         }
@@ -1575,6 +1586,19 @@ int main(int argc, char *argv[])
                 qDebug() << msg;
             } else  {
                 qWarning() << msg;
+            }
+        });
+    } else if (useStats) {
+        qputenv("QT_QPA_PLATFORM", "offscreen");
+        app = new QCoreApplication(argc, argv);
+        vesc = new VescInterface;
+        vesc->fwConfig()->loadParamsXml(Utility::configPath("fw.xml"));
+        Utility::configLoadLatest(vesc);
+
+        QTimer::singleShot(10, [&]() {
+            if (!vesc->statsServerStart(statsPort)) {
+                qCritical() << "Could not start stats server on port" << statsPort;
+                qApp->quit();
             }
         });
     } else if (isTcpHub) {

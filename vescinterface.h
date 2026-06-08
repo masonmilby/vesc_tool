@@ -46,6 +46,7 @@
 #include "packet.h"
 #include "tcpserversimple.h"
 #include "udpserversimple.h"
+#include "httpstatsserver.h"
 
 #ifdef HAS_BLUETOOTH
 #include "bleuart.h"
@@ -216,6 +217,10 @@ public:
     Q_INVOKABLE QString tcpServerClientIp();
     Q_INVOKABLE bool tcpServerConnectToHub(QString server, int port, QString id, QString pass);
 
+    Q_INVOKABLE bool statsServerStart(int port);
+    Q_INVOKABLE void statsServerStop();
+    Q_INVOKABLE bool statsServerIsRunning();
+
     Q_INVOKABLE bool udpServerStart(int port);
     Q_INVOKABLE void udpServerStop();
     Q_INVOKABLE bool udpServerIsRunning();
@@ -360,6 +365,7 @@ private:
     QVariantList mProfiles;
     QStringList mPairedUuids;
     TcpServerSimple *mTcpServer;
+    HttpStatsServer *mHttpStatsServer;
     UdpServerSimple *mUdpServer;
     QTimer *mTimerBroadcast;
     QTimer *mTimerConfigUpdate;

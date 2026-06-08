@@ -375,6 +375,15 @@ Item {
             }
 
             GroupBox {
+                title: qsTr("Stats Server (JSON)")
+                Layout.fillWidth: true
+
+                StatsServerBox {
+                    anchors.fill: parent
+                }
+            }
+
+            GroupBox {
                 title: qsTr("TCP Hub (Internet Bridge)")
                 Layout.bottomMargin: isHorizontal ? 0 : 10
                 Layout.fillWidth: true

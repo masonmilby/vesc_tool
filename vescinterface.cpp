@@ -224,6 +224,19 @@ VescInterface::VescInterface(QObject *parent) : QObject(parent)
         mTcpServer->packet()->sendPacket(packet);
     });
 
+    mHttpStatsServer = new HttpStatsServer(this);
+    connect(mCommands, &Commands::valuesSetupReceived, this,
+            [this](SETUP_VALUES v, unsigned int mask) {
+        (void)mask;
+        mHttpStatsServer->setValues(v);
+    });
+    connect(mHttpStatsServer, &HttpStatsServer::pollRequested, this, [this]() {
+        mCommands->getValuesSetupSelective(0xFFFFFFFF);
+    });
+    connect(this, &VescInterface::portConnectedChanged, this, [this]() {
+        mHttpStatsServer->setConnected(isPortConnected());
+    });
+
     mTimerBroadcast = new QTimer(this);
     mTimerBroadcast->setInterval(1000);
     mTimerBroadcast->start();
@@ -2894,6 +2907,27 @@ bool VescInterface::tcpServerStart(int port)
 void VescInterface::tcpServerStop()
 {
     mTcpServer->stopServer();
+}
+
+bool VescInterface::statsServerStart(int port)
+{
+    bool res = mHttpStatsServer->startServer(port);
+    if (!res) {
+        emitMessageDialog("Start Stats Server",
+                          "Could not start stats server: " + mHttpStatsServer->errorString(),
+                          false, false);
+    }
+    return res;
+}
+
+void VescInterface::statsServerStop()
+{
+    mHttpStatsServer->stopServer();
+}
+
+bool VescInterface::statsServerIsRunning()
+{
+    return mHttpStatsServer->isServerRunning();
 }
 
 bool VescInterface::tcpServerIsRunning()
