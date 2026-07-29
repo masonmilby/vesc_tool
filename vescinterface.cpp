@@ -312,9 +312,11 @@ VescInterface::VescInterface(QObject *parent) : QObject(parent)
             return;
         }
 
-        // Last-writer-wins for ?hz=N: a client attaching, or a query on an already-attached
-        // client, updates mTargetRateHz immediately, but the watchdog only reads it back
-        // here on the ready path — the handshake cadence above must stay decoupled from it.
+        // Last-writer-wins for ?hz=N: a client attaching updates mTargetRateHz from the query.
+        // A repeat GET /rt on an already-registered socket skips the query parse (early return
+        // prevents double-registration), so the rate doesn't change on subsequent requests.
+        // The watchdog reads mTargetRateHz back here on the ready path — the handshake
+        // cadence above must stay decoupled from it.
         const int wantIntervalMs = 1000 / mHttpStatsServer->targetRateHz();
         if (mRtPollTimer->interval() != wantIntervalMs) {
             mRtPollTimer->setInterval(wantIntervalMs);

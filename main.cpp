@@ -1616,7 +1616,7 @@ int main(int argc, char *argv[])
                        << "no VESC connection will be attempted, so the recording will stay empty.";
         }
 
-        QTimer::singleShot(10, [&]() {
+        QTimer::singleShot(10, [&, attemptConnection]() {
             if (!vesc->statsServerStart(statsPort)) {
                 qCritical() << "Could not start stats server on port" << statsPort;
                 qApp->quit();
