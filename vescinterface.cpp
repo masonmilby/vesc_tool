@@ -2930,6 +2930,42 @@ bool VescInterface::statsServerIsRunning()
     return mHttpStatsServer->isServerRunning();
 }
 
+bool VescInterface::openStatsRecordFile(QString outDirectory)
+{
+    const bool res = mHttpStatsServer->openRecordFile(outDirectory);
+    if (!res) {
+        emitMessageDialog("Record Telemetry",
+                          "Could not open a telemetry file in: " + outDirectory,
+                          false, false);
+    }
+    return res;
+}
+
+void VescInterface::closeStatsRecordFile()
+{
+    mHttpStatsServer->closeRecordFile();
+}
+
+bool VescInterface::isStatsRecordOpen()
+{
+    return mHttpStatsServer->isRecordOpen();
+}
+
+QString VescInterface::statsRecordFilePath()
+{
+    return mHttpStatsServer->recordFilePath();
+}
+
+quint64 VescInterface::statsRecordLineCount()
+{
+    return mHttpStatsServer->recordLineCount();
+}
+
+quint64 VescInterface::statsRecordByteCount()
+{
+    return mHttpStatsServer->recordByteCount();
+}
+
 bool VescInterface::tcpServerIsRunning()
 {
     return mTcpServer->isServerRunning();

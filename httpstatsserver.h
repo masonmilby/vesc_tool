@@ -31,6 +31,13 @@ public:
     bool sinksActive() const;
     int targetRateHz() const;
 
+    bool openRecordFile(QString outDirectory);
+    void closeRecordFile();
+    bool isRecordOpen() const;
+    QString recordFilePath() const;
+    quint64 recordLineCount() const;
+    quint64 recordByteCount() const;
+
 signals:
     void pollRequested();
     void rtPollRequested();
@@ -62,6 +69,9 @@ private:
     QByteArray mHeaderLine;
     int mTargetRateHz;
     bool mSinksWereActive;
+
+    QFile mRecordFile;
+    quint64 mRecordLines;
 };
 
 #endif // HTTPSTATSSERVER_H

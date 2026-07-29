@@ -221,6 +221,13 @@ public:
     Q_INVOKABLE void statsServerStop();
     Q_INVOKABLE bool statsServerIsRunning();
 
+    Q_INVOKABLE bool openStatsRecordFile(QString outDirectory);
+    Q_INVOKABLE void closeStatsRecordFile();
+    Q_INVOKABLE bool isStatsRecordOpen();
+    Q_INVOKABLE QString statsRecordFilePath();
+    Q_INVOKABLE quint64 statsRecordLineCount();
+    Q_INVOKABLE quint64 statsRecordByteCount();
+
     Q_INVOKABLE bool udpServerStart(int port);
     Q_INVOKABLE void udpServerStop();
     Q_INVOKABLE bool udpServerIsRunning();

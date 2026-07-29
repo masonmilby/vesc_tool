@@ -4,6 +4,8 @@
 #include <QJsonDocument>
 #include <QUrl>
 #include <QUrlQuery>
+#include <QDir>
+#include <QDateTime>
 
 static constexpr int kPollIntervalMs   = 200;  // 5 Hz
 static constexpr int kClientIdleTimeMs = 5000; // stop polling if no client poll within this window
@@ -20,6 +22,7 @@ HttpStatsServer::HttpStatsServer(QObject *parent) : QObject(parent)
     mHaveValues = false;
     mTargetRateHz = kDefaultRtRateHz;
     mSinksWereActive = false;
+    mRecordLines = 0;
 
     connect(mServer, &QTcpServer::newConnection, this, &HttpStatsServer::newConnection);
 
@@ -111,7 +114,7 @@ QByteArray HttpStatsServer::buildJson() const
 
 bool HttpStatsServer::sinksActive() const
 {
-    return !mStreamClients.isEmpty();
+    return !mStreamClients.isEmpty() || mRecordFile.isOpen();
 }
 
 int HttpStatsServer::targetRateHz() const
@@ -122,6 +125,74 @@ int HttpStatsServer::targetRateHz() const
 void HttpStatsServer::setHeaderLine(const QByteArray &line)
 {
     mHeaderLine = line;
+    if (mRecordFile.isOpen()) {
+        mRecordFile.write(line);
+        mRecordLines++;
+    }
+}
+
+bool HttpStatsServer::openRecordFile(QString outDirectory)
+{
+    if (outDirectory.startsWith("file:/")) {
+        outDirectory.remove(0, 6);
+    }
+
+    if (!QDir(outDirectory).exists()) {
+        QDir().mkpath(outDirectory);
+    }
+
+    if (!QDir(outDirectory).exists()) {
+        return false;
+    }
+
+    const QDateTime d = QDateTime::currentDateTime();
+    mRecordFile.setFileName(QString("%1/refloat-rt-%2-%3.ndjson")
+                                .arg(outDirectory)
+                                .arg(d.toString("yyyyMMdd"))
+                                .arg(d.toString("HHmmss")));
+
+    if (!mRecordFile.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        return false;
+    }
+
+    mRecordLines = 0;
+
+    if (!mHeaderLine.isEmpty()) {
+        mRecordFile.write(mHeaderLine);
+        mRecordLines++;
+    }
+
+    emitSinksActive();
+    return true;
+}
+
+void HttpStatsServer::closeRecordFile()
+{
+    if (mRecordFile.isOpen()) {
+        mRecordFile.flush();
+        mRecordFile.close();
+    }
+    emitSinksActive();
+}
+
+bool HttpStatsServer::isRecordOpen() const
+{
+    return mRecordFile.isOpen();
+}
+
+QString HttpStatsServer::recordFilePath() const
+{
+    return mRecordFile.fileName();
+}
+
+quint64 HttpStatsServer::recordLineCount() const
+{
+    return mRecordLines;
+}
+
+quint64 HttpStatsServer::recordByteCount() const
+{
+    return mRecordFile.isOpen() ? quint64(mRecordFile.pos()) : 0;
 }
 
 void HttpStatsServer::emitSinksActive()
@@ -179,6 +250,16 @@ void HttpStatsServer::publishLine(const QByteArray &line)
         if (i < mStreamClients.size() && mStreamClients.at(i).sock == sock) {
             mStreamClients[i].dropped = 0;
             i++;
+        }
+    }
+
+    if (mRecordFile.isOpen()) {
+        if (mRecordFile.write(line) < 0) {
+            // A failed write means a full or unwritable target. Stop rather than truncate
+            // a capture silently.
+            closeRecordFile();
+        } else {
+            mRecordLines++;
         }
     }
 }
