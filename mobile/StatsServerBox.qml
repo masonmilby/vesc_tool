@@ -1,6 +1,8 @@
 import QtQuick 2.7
 import QtQuick.Controls 2.2
 import QtQuick.Layouts 1.3
+import Qt.labs.settings 1.0 as QSettings
+import Qt.labs.platform 1.1
 
 import Vedder.vesc.vescinterface 1.0
 import Vedder.vesc.utility 1.0
@@ -45,11 +47,81 @@ Item {
             Layout.fillWidth: true
         }
 
+        Text {
+            text: "Log dir"
+            color: Utility.getAppHexColor("lightText")
+            Layout.fillWidth: true
+        }
+
+        Rectangle {
+            Layout.fillWidth: true
+            height: recDirText.implicitHeight + 14
+            border.width: 2
+            border.color: Utility.getAppHexColor("disabledText")
+            color: Utility.getAppHexColor("normalBackground")
+            radius: 3
+
+            TextInput {
+                id: recDirText
+                anchors.fill: parent
+                anchors.margins: 7
+                color: Utility.getAppHexColor("lightText")
+                font.pointSize: 12
+                clip: true
+                text: StandardPaths.writableLocation(StandardPaths.DocumentsLocation) + "/logs"
+
+                QSettings.Settings {
+                    property alias path_stats_ndjson: recDirText.text
+                }
+            }
+        }
+
+        CheckBox {
+            id: recBox
+            focusPolicy: Qt.NoFocus
+            text: "Record Telemetry (NDJSON)"
+            Layout.fillWidth: true
+            Layout.columnSpan: 2
+
+            onClicked: {
+                if (checked) {
+                    if (VescIf.openStatsRecordFile(recDirText.text)) {
+                        VescIf.emitStatusMessage("Telemetry Recording Started", true)
+                    } else {
+                        checked = false
+                    }
+                } else {
+                    VescIf.closeStatsRecordFile()
+                    VescIf.emitStatusMessage("Telemetry Saved", true)
+                }
+            }
+        }
+
+        Text {
+            id: recStatusText
+            Layout.fillWidth: true
+            Layout.columnSpan: 2
+            wrapMode: Text.WrapAnywhere
+            color: Utility.getAppHexColor("lightText")
+            font.pointSize: 10
+            text: "Not recording"
+        }
+
         Timer {
             repeat: true
             running: true
             interval: 500
-            onTriggered: enBox.checked = VescIf.statsServerIsRunning()
+            onTriggered: {
+                enBox.checked = VescIf.statsServerIsRunning()
+                recBox.checked = VescIf.isStatsRecordOpen()
+                if (recBox.checked) {
+                    recStatusText.text = VescIf.statsRecordFilePath() +
+                                         "\n" + VescIf.statsRecordLineCount() + " lines, " +
+                                         Math.round(VescIf.statsRecordByteCount() / 1024) + " kB"
+                } else {
+                    recStatusText.text = "Not recording"
+                }
+            }
         }
     }
 }
