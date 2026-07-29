@@ -4,7 +4,6 @@
 #include <QJsonArray>
 #include <string.h>
 
-static const quint8 kPackageId = 101;
 static const quint8 kCmdInfo = 0;
 static const quint8 kCmdRealtimeData = 31;
 static const quint8 kCmdRealtimeDataIds = 32;

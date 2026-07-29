@@ -51,6 +51,10 @@
 #define VT_INTRO_VERSION 1
 #endif
 
+// Retry cadence for the rt-data handshake (COMMAND_INFO + ids), independent of the
+// client-selectable sample rate: sized for a slow link (BLE), not USB.
+static constexpr int kRtHandshakeIntervalMs = 500;
+
 VescInterface::VescInterface(QObject *parent) : QObject(parent)
 {
     mMcConfig = new ConfigParams(this);
@@ -241,10 +245,10 @@ VescInterface::VescInterface(QObject *parent) : QObject(parent)
     mRtHandshakeTries = 0;
 
     mRtPollTimer = new QTimer(this);
-    mRtPollTimer->setInterval(1000 / 10);
+    mRtPollTimer->setInterval(kRtHandshakeIntervalMs);
 
     connect(mCommands, &Commands::customAppDataReceived, this, [this](QByteArray data) {
-        if (mRtDumpRaw && data.size() >= 2 && quint8(data.at(0)) == 101) {
+        if (mRtDumpRaw && data.size() >= 2 && quint8(data.at(0)) == PackageRtDecoder::kPackageId) {
             qDebug() << "refloat app data" << data.toHex();
         }
 
@@ -255,6 +259,10 @@ VescInterface::VescInterface(QObject *parent) : QObject(parent)
         case PackageRtDecoder::HeaderLine:
             mHttpStatsServer->setHeaderLine(r.line);
             mHttpStatsServer->publishLine(r.line);
+            // Handshake just completed: hand steady-state polling its real cadence instead
+            // of the generous fixed interval used while we were still waiting on it.
+            mRtPollTimer->setInterval(1000 / mHttpStatsServer->targetRateHz());
+            mRtPollTimer->start();
             break;
         case PackageRtDecoder::SampleLine:
             mHttpStatsServer->publishLine(r.line);
@@ -291,7 +299,16 @@ VescInterface::VescInterface(QObject *parent) : QObject(parent)
 
     connect(mHttpStatsServer, &HttpStatsServer::sinksActiveChanged, this, [this](bool active) {
         if (active) {
-            mRtPollTimer->setInterval(1000 / mHttpStatsServer->targetRateHz());
+            // Sinks (re-)activating always gets a genuine handshake attempt when the decoder
+            // isn't ready yet — including a client that detaches after a give-up and
+            // reattaches, which would otherwise see the stale try count and instantly
+            // re-give-up on the very next tick.
+            if (!mRtDecoder.isReady()) {
+                mRtHandshakeTries = 0;
+                mRtPollTimer->setInterval(kRtHandshakeIntervalMs);
+            } else {
+                mRtPollTimer->setInterval(1000 / mHttpStatsServer->targetRateHz());
+            }
             mRtPollTimer->start();
         } else {
             mRtPollTimer->stop();
@@ -306,6 +323,9 @@ VescInterface::VescInterface(QObject *parent) : QObject(parent)
             mHttpStatsServer->setHeaderLine(QByteArray());
             mHttpStatsServer->publishLine(PackageRtDecoder::eventLine("connected", now));
             if (mHttpStatsServer->sinksActive()) {
+                // Fresh connection: the decoder was just reset, so this is a handshake, not
+                // steady-state sampling — use the handshake cadence, not the client's rate.
+                mRtPollTimer->setInterval(kRtHandshakeIntervalMs);
                 mRtPollTimer->start();
             }
         } else {

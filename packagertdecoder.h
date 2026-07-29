@@ -43,6 +43,9 @@ public:
     // The last header line built, so a stream client connecting mid-session gets one.
     QByteArray lastHeaderLine() const;
 
+    // Refloat's custom-app-data package id; also used outside this class to gate raw dumps.
+    static const quint8 kPackageId = 101;
+
     static QByteArray requestInfo();
     static QByteArray requestIds();
     static QByteArray requestSample();
