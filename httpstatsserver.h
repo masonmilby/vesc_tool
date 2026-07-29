@@ -6,6 +6,8 @@
 #include <QTcpSocket>
 #include <QElapsedTimer>
 #include <QTimer>
+#include <QList>
+#include <QFile>
 #include "datatypes.h"
 
 // Minimal localhost HTTP/1.1 server that serves the latest decoded SETUP_VALUES
@@ -24,15 +26,29 @@ public:
 
     void setValues(const SETUP_VALUES &values);
     void setConnected(bool connected);
+    void publishLine(const QByteArray &line);
+    void setHeaderLine(const QByteArray &line);
+    bool sinksActive() const;
+    int targetRateHz() const;
 
 signals:
     void pollRequested();
+    void rtPollRequested();
+    void sinksActiveChanged(bool active);
 
 private slots:
     void newConnection();
 
 private:
+    struct StreamClient {
+        QTcpSocket *sock;
+        quint64 dropped;
+    };
+
     QByteArray buildJson() const;
+    void handleRtRequest(QTcpSocket *sock, const QByteArray &request);
+    void removeStreamClient(QTcpSocket *sock);
+    void emitSinksActive();
 
     QTcpServer *mServer;
     QTimer *mPollTimer;
@@ -41,6 +57,11 @@ private:
     QElapsedTimer mLastClientPoll;
     bool mConnected;
     bool mHaveValues;
+
+    QList<StreamClient> mStreamClients;
+    QByteArray mHeaderLine;
+    int mTargetRateHz;
+    bool mSinksWereActive;
 };
 
 #endif // HTTPSTATSSERVER_H

@@ -2,9 +2,15 @@
 #include <QHostAddress>
 #include <QJsonObject>
 #include <QJsonDocument>
+#include <QUrl>
+#include <QUrlQuery>
 
 static constexpr int kPollIntervalMs   = 200;  // 5 Hz
 static constexpr int kClientIdleTimeMs = 5000; // stop polling if no client poll within this window
+static constexpr int kDefaultRtRateHz     = 10;
+static constexpr int kMinRtRateHz         = 1;
+static constexpr int kMaxRtRateHz         = 100;
+static constexpr int kStreamBufferCapByte = 256 * 1024;
 
 HttpStatsServer::HttpStatsServer(QObject *parent) : QObject(parent)
 {
@@ -12,6 +18,8 @@ HttpStatsServer::HttpStatsServer(QObject *parent) : QObject(parent)
     mPollTimer = new QTimer(this);
     mConnected = false;
     mHaveValues = false;
+    mTargetRateHz = kDefaultRtRateHz;
+    mSinksWereActive = false;
 
     connect(mServer, &QTcpServer::newConnection, this, &HttpStatsServer::newConnection);
 
@@ -38,6 +46,11 @@ bool HttpStatsServer::startServer(int port)
 void HttpStatsServer::stopServer()
 {
     mPollTimer->stop();
+    for (int i = 0; i < mStreamClients.size(); i++) {
+        mStreamClients.at(i).sock->disconnectFromHost();
+    }
+    mStreamClients.clear();
+    emitSinksActive();
     mServer->close();
 }
 
@@ -87,6 +100,103 @@ QByteArray HttpStatsServer::buildJson() const
     return QJsonDocument(o).toJson(QJsonDocument::Compact);
 }
 
+bool HttpStatsServer::sinksActive() const
+{
+    return !mStreamClients.isEmpty();
+}
+
+int HttpStatsServer::targetRateHz() const
+{
+    return mTargetRateHz;
+}
+
+void HttpStatsServer::setHeaderLine(const QByteArray &line)
+{
+    mHeaderLine = line;
+}
+
+void HttpStatsServer::emitSinksActive()
+{
+    const bool active = sinksActive();
+    if (active != mSinksWereActive) {
+        mSinksWereActive = active;
+        emit sinksActiveChanged(active);
+    }
+}
+
+void HttpStatsServer::removeStreamClient(QTcpSocket *sock)
+{
+    for (int i = 0; i < mStreamClients.size(); i++) {
+        if (mStreamClients.at(i).sock == sock) {
+            mStreamClients.removeAt(i);
+            break;
+        }
+    }
+    emitSinksActive();
+}
+
+void HttpStatsServer::publishLine(const QByteArray &line)
+{
+    for (int i = 0; i < mStreamClients.size(); i++) {
+        StreamClient &c = mStreamClients[i];
+
+        if (c.sock->bytesToWrite() > kStreamBufferCapByte) {
+            c.dropped++;
+            continue;
+        }
+
+        if (c.dropped > 0) {
+            // A dropped-lines notice is its own line, so sample lines stay byte-identical
+            // across every sink.
+            QByteArray notice = "{\"type\":\"event\",\"event\":\"dropped\",\"n\":";
+            notice += QByteArray::number(qulonglong(c.dropped));
+            notice += "}\n";
+            c.sock->write(notice);
+            c.dropped = 0;
+        }
+
+        c.sock->write(line);
+    }
+}
+
+void HttpStatsServer::handleRtRequest(QTcpSocket *sock, const QByteArray &request)
+{
+    const QByteArray target = request.mid(4, request.indexOf(' ', 4) - 4);
+    const QUrlQuery query(QUrl::fromEncoded(target).query());
+
+    if (query.hasQueryItem("hz")) {
+        bool ok = false;
+        const int hz = query.queryItemValue("hz").toInt(&ok);
+        if (ok) {
+            mTargetRateHz = qBound(kMinRtRateHz, hz, kMaxRtRateHz);
+        }
+    }
+
+    QByteArray resp = "HTTP/1.1 200 OK\r\n";
+    resp += "Content-Type: application/x-ndjson\r\n";
+    resp += "Access-Control-Allow-Origin: *\r\n";
+    resp += "Cache-Control: no-store\r\n";
+    resp += "Connection: close\r\n\r\n";
+    sock->write(resp);
+
+    StreamClient c;
+    c.sock = sock;
+    c.dropped = 0;
+    mStreamClients.append(c);
+
+    connect(sock, &QTcpSocket::disconnected, this, [this, sock]() {
+        removeStreamClient(sock);
+    });
+
+    if (!mHeaderLine.isEmpty()) {
+        sock->write(mHeaderLine);
+    } else {
+        sock->write("{\"type\":\"event\",\"event\":\"waiting\"}\n");
+    }
+
+    emitSinksActive();
+}
+
 void HttpStatsServer::newConnection()
 {
     while (mServer->hasPendingConnections()) {
@@ -98,6 +208,30 @@ void HttpStatsServer::newConnection()
                 sock->disconnectFromHost();
                 return;
             }
+
+            const int pathStart = 4;
+            const int pathEnd = req.indexOf(' ', pathStart);
+            QByteArray path = req.mid(pathStart, pathEnd - pathStart);
+            const int q = path.indexOf('?');
+            if (q >= 0) {
+                path.truncate(q);
+            }
+
+            if (path == "/rt") {
+                handleRtRequest(sock, req);
+                return;
+            }
+
+            if (path != "/" && path != "/stats") {
+                QByteArray resp = "HTTP/1.1 404 Not Found\r\n";
+                resp += "Content-Length: 0\r\n";
+                resp += "Connection: close\r\n\r\n";
+                sock->write(resp);
+                sock->flush();
+                sock->disconnectFromHost();
+                return;
+            }
+
             mLastClientPoll.restart();
 
             QByteArray body = buildJson();
