@@ -234,6 +234,7 @@ SOURCES += main.cpp\
     utility.cpp \
     tcpserversimple.cpp \
     httpstatsserver.cpp \
+    packagertdecoder.cpp \
     hexfile.cpp
 
 HEADERS  += mainwindow.h \
@@ -258,6 +259,7 @@ HEADERS  += mainwindow.h \
     utility.h \
     tcpserversimple.h \
     httpstatsserver.h \
+    packagertdecoder.h \
     hexfile.h
 
 unix: {
