@@ -1,6 +1,7 @@
 #include "packagertdecoder.h"
 
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <string.h>
 
 static const quint8 kPackageId = 101;
@@ -192,12 +193,54 @@ PackageRtDecoder::Result PackageRtDecoder::handleAppData(const QByteArray &data,
     }
 }
 
-// Filled in by Task 3.
 PackageRtDecoder::Result PackageRtDecoder::handleInfo(const QByteArray &p, qint64 hostEpochMs)
 {
-    Q_UNUSED(p)
-    Q_UNUSED(hostEpochMs)
-    return Result();
+    // version(1) flags(1) name(20) major(1) minor(1) patch(1) suffix(20) git(4)
+    // tick rate(4) capabilities(4)
+    if (p.size() < 57 || quint8(p.at(0)) != 2) {
+        return errorResult("truncated package info", QJsonObject(), hostEpochMs);
+    }
+
+    QByteArray name = p.mid(2, 20);
+    const int nameEnd = name.indexOf('\0');
+    if (nameEnd >= 0) {
+        name.truncate(nameEnd);
+    }
+
+    QByteArray suffix = p.mid(25, 20);
+    const int suffixEnd = suffix.indexOf('\0');
+    if (suffixEnd >= 0) {
+        suffix.truncate(suffixEnd);
+    }
+
+    quint32 git = 0;
+    for (int i = 0; i < 4; i++) {
+        git = (git << 8) | quint8(p.at(45 + i));
+    }
+    quint32 tickRate = 0;
+    for (int i = 0; i < 4; i++) {
+        tickRate = (tickRate << 8) | quint8(p.at(49 + i));
+    }
+    quint32 caps = 0;
+    for (int i = 0; i < 4; i++) {
+        caps = (caps << 8) | quint8(p.at(53 + i));
+    }
+
+    QJsonObject pkg;
+    pkg["name"] = QString::fromLatin1(name);
+    pkg["version"] = QString("%1.%2.%3")
+                         .arg(quint8(p.at(22)))
+                         .arg(quint8(p.at(23)))
+                         .arg(quint8(p.at(24)));
+    pkg["suffix"] = QString::fromLatin1(suffix);
+    pkg["git"] = QString("%1").arg(git, 8, 16, QChar('0'));
+    pkg["tick_rate_hz"] = double(tickRate);
+    pkg["recorder_capable"] = (caps & 0x80000000u) != 0;
+
+    mPkgInfo = pkg;
+    mHaveInfo = true;
+
+    return maybeHeader(hostEpochMs);
 }
 
 PackageRtDecoder::Result PackageRtDecoder::handleSample(const QByteArray &p, qint64 hostEpochMs)
@@ -302,11 +345,35 @@ PackageRtDecoder::Result PackageRtDecoder::handleSample(const QByteArray &p, qin
     return r;
 }
 
-// Filled in by Task 3.
 PackageRtDecoder::Result PackageRtDecoder::maybeHeader(qint64 hostEpochMs)
 {
-    Q_UNUSED(hostEpochMs)
-    return Result();
+    if (!isReady()) {
+        return Result();
+    }
+
+    QJsonArray idle;
+    for (int i = 0; i < mIdleIds.size(); i++) {
+        idle.append(mIdleIds.at(i));
+    }
+    QJsonArray runtime;
+    for (int i = 0; i < mRuntimeIds.size(); i++) {
+        runtime.append(mRuntimeIds.at(i));
+    }
+
+    QJsonObject o;
+    o["type"] = "header";
+    o["schema"] = 1;
+    o["t"] = hostEpochMs;
+    o["pkg"] = mPkgInfo;
+    o["fields_idle"] = idle;
+    o["fields_runtime"] = runtime;
+
+    mLastHeaderLine = toLine(o);
+
+    Result r;
+    r.kind = HeaderLine;
+    r.line = mLastHeaderLine;
+    return r;
 }
 
 PackageRtDecoder::Result PackageRtDecoder::errorResult(const QString &what,

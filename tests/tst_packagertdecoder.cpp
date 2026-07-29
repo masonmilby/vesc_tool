@@ -81,6 +81,34 @@ static QJsonObject decodedObject(const QByteArray &line)
     return QJsonDocument::fromJson(line.trimmed()).object();
 }
 
+static QByteArray fixedStr(const char *s, int width)
+{
+    QByteArray b(s);
+    b.truncate(width);
+    while (b.size() < width) {
+        b.append('\0');
+    }
+    return b;
+}
+
+static QByteArray infoMessage()
+{
+    QByteArray msg;
+    msg.append(char(101));
+    msg.append(char(0));
+    msg.append(char(2));                   // info version
+    msg.append(char(0));                   // flags
+    msg.append(fixedStr("Refloat", 20));
+    msg.append(char(1));                   // major
+    msg.append(char(2));                   // minor
+    msg.append(char(3));                   // patch
+    msg.append(fixedStr("agr", 20));
+    msg.append(beU32(0x0B43EFEA));         // git hash
+    msg.append(beU32(832));                // SYSTEM_TICK_RATE_HZ
+    msg.append(beU32(0x80000000));         // capabilities: recorder available
+    return msg;
+}
+
 class TstPackageRtDecoder : public QObject
 {
     Q_OBJECT
@@ -95,6 +123,9 @@ private slots:
     void sample_shortFrameIsAnError();
     void sample_longFrameIgnoresTrailingBytes();
     void sample_beforeIdsYieldsNothing();
+    void header_emittedWhenInfoAndIdsBothPresent();
+    void header_notEmittedUntilBothArrive();
+    void header_truncatedInfoIsAnError();
 };
 
 void TstPackageRtDecoder::float16_knownValues()
@@ -232,6 +263,54 @@ void TstPackageRtDecoder::sample_beforeIdsYieldsNothing()
     PackageRtDecoder dec;
     PackageRtDecoder::Result r = dec.handleAppData(sampleMessage(0x05), 6LL);
     QCOMPARE(r.kind, PackageRtDecoder::NoResult);
+}
+
+void TstPackageRtDecoder::header_emittedWhenInfoAndIdsBothPresent()
+{
+    PackageRtDecoder dec;
+    QCOMPARE(dec.handleAppData(idsMessage(), 1LL).kind, PackageRtDecoder::NoResult);
+
+    PackageRtDecoder::Result r = dec.handleAppData(infoMessage(), 1785312345678LL);
+    QCOMPARE(r.kind, PackageRtDecoder::HeaderLine);
+    QCOMPARE(dec.isReady(), true);
+    QCOMPARE(dec.lastHeaderLine(), r.line);
+
+    const QJsonObject o = decodedObject(r.line);
+    QCOMPARE(o["type"].toString(), QString("header"));
+    QCOMPARE(o["schema"].toInt(), 1);
+    QCOMPARE(qint64(o["t"].toDouble()), 1785312345678LL);
+
+    const QJsonObject pkg = o["pkg"].toObject();
+    QCOMPARE(pkg["name"].toString(), QString("Refloat"));
+    QCOMPARE(pkg["version"].toString(), QString("1.2.3"));
+    QCOMPARE(pkg["suffix"].toString(), QString("agr"));
+    QCOMPARE(pkg["git"].toString(), QString("0b43efea"));
+    QCOMPARE(pkg["tick_rate_hz"].toInt(), 832);
+    QCOMPARE(pkg["recorder_capable"].toBool(), true);
+
+    const QJsonArray idle = o["fields_idle"].toArray();
+    QCOMPARE(idle.size(), 2);
+    QCOMPARE(idle.at(1).toString(), QString("agr.g_cmd"));
+    QCOMPARE(o["fields_runtime"].toArray().size(), 1);
+}
+
+void TstPackageRtDecoder::header_notEmittedUntilBothArrive()
+{
+    PackageRtDecoder dec;
+    QCOMPARE(dec.handleAppData(infoMessage(), 1LL).kind, PackageRtDecoder::NoResult);
+    QCOMPARE(dec.isReady(), false);
+    QCOMPARE(dec.handleAppData(idsMessage(), 2LL).kind, PackageRtDecoder::HeaderLine);
+}
+
+void TstPackageRtDecoder::header_truncatedInfoIsAnError()
+{
+    QByteArray msg = infoMessage();
+    msg.chop(8);
+
+    PackageRtDecoder dec;
+    PackageRtDecoder::Result r = dec.handleAppData(msg, 3LL);
+    QCOMPARE(r.kind, PackageRtDecoder::ErrorLine);
+    QCOMPARE(decodedObject(r.line)["error"].toString(), QString("truncated package info"));
 }
 
 QTEST_APPLESS_MAIN(TstPackageRtDecoder)
