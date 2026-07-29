@@ -15,6 +15,72 @@ static QByteArray pstr(const char *s)
     return out;
 }
 
+static QByteArray beU32(quint32 v)
+{
+    QByteArray b;
+    b.append(char((v >> 24) & 0xFF));
+    b.append(char((v >> 16) & 0xFF));
+    b.append(char((v >> 8) & 0xFF));
+    b.append(char(v & 0xFF));
+    return b;
+}
+
+static QByteArray beU16(quint16 v)
+{
+    QByteArray b;
+    b.append(char((v >> 8) & 0xFF));
+    b.append(char(v & 0xFF));
+    return b;
+}
+
+// Two idle ids ("pitch", "agr.g_cmd") and one runtime id ("setpoint").
+static QByteArray idsMessage()
+{
+    QByteArray msg;
+    msg.append(char(101));
+    msg.append(char(32));
+    msg.append(char(2));
+    msg.append(pstr("pitch"));
+    msg.append(pstr("agr.g_cmd"));
+    msg.append(char(1));
+    msg.append(pstr("setpoint"));
+    return msg;
+}
+
+// mask 0x05 = running + alert trailer. State flags encode mode 0, state 3, wheelslip 1.
+static QByteArray sampleMessage(quint8 mask)
+{
+    const quint32 stateFlags = (0u << 28) | (3u << 24) | (1u << 22) | (1u << 16) | (2u << 12);
+
+    QByteArray msg;
+    msg.append(char(101));
+    msg.append(char(31));
+    msg.append(char(mask));
+    msg.append(char(0x01));            // extra flags: recording
+    msg.append(beU32(184277));         // time.now, in ticks
+    msg.append(beU32(stateFlags));
+    msg.append(beU16(0xC000));         // pitch      = -2.0
+    msg.append(beU16(0x3C00));         // agr.g_cmd  =  1.0
+    if (mask & 0x01) {
+        msg.append(beU16(0x3555));     // setpoint   =  0.333251953125
+    }
+    if (mask & 0x02) {
+        msg.append(beU16(0x0000));
+        msg.append(beU16(0x0000));
+    }
+    if (mask & 0x04) {
+        msg.append(beU32(0x0000000A)); // alert mask
+        msg.append(beU32(0));          // reserved
+        msg.append(char(7));           // fw fault code
+    }
+    return msg;
+}
+
+static QJsonObject decodedObject(const QByteArray &line)
+{
+    return QJsonDocument::fromJson(line.trimmed()).object();
+}
+
 class TstPackageRtDecoder : public QObject
 {
     Q_OBJECT
@@ -24,6 +90,11 @@ private slots:
     void float16_subnormalAndLimits();
     void ids_populateFieldLists();
     void ids_ignoreForeignPackage();
+    void sample_decodesValuesAndState();
+    void sample_omitsRuntimeKeysWhenNotRunning();
+    void sample_shortFrameIsAnError();
+    void sample_longFrameIgnoresTrailingBytes();
+    void sample_beforeIdsYieldsNothing();
 };
 
 void TstPackageRtDecoder::float16_knownValues()
@@ -77,6 +148,90 @@ void TstPackageRtDecoder::ids_ignoreForeignPackage()
 
     QCOMPARE(r.kind, PackageRtDecoder::NoResult);
     QCOMPARE(dec.idleIds().size(), 0);
+}
+
+void TstPackageRtDecoder::sample_decodesValuesAndState()
+{
+    PackageRtDecoder dec;
+    dec.handleAppData(idsMessage(), 1LL);
+
+    PackageRtDecoder::Result r = dec.handleAppData(sampleMessage(0x05), 1785312345678LL);
+    QCOMPARE(r.kind, PackageRtDecoder::SampleLine);
+    QVERIFY(r.line.endsWith('\n'));
+
+    const QJsonObject o = decodedObject(r.line);
+    QCOMPARE(o["type"].toString(), QString("sample"));
+    QCOMPARE(qint64(o["t"].toDouble()), 1785312345678LL);
+    QCOMPARE(qint64(o["pkg_ticks"].toDouble()), 184277LL);
+
+    QCOMPARE(float(o["pitch"].toDouble()), -2.0f);
+    QCOMPARE(float(o["agr.g_cmd"].toDouble()), 1.0f);
+    QCOMPARE(float(o["setpoint"].toDouble()), 0.333251953125f);
+
+    QCOMPARE(o["state"].toInt(), 3);
+    QCOMPARE(o["mode"].toInt(), 0);
+    QCOMPARE(o["footpad"].toInt(), 1);
+    QCOMPARE(o["sat"].toInt(), 2);
+    QCOMPARE(o["wheelslip"].toBool(), true);
+    QCOMPARE(o["charging"].toBool(), false);
+    QCOMPARE(o["recording"].toBool(), true);
+    QCOMPARE(o["alerts"].toInt(), 10);
+    QCOMPARE(o["fw_fault"].toInt(), 7);
+}
+
+void TstPackageRtDecoder::sample_omitsRuntimeKeysWhenNotRunning()
+{
+    PackageRtDecoder dec;
+    dec.handleAppData(idsMessage(), 1LL);
+
+    // mask 0x04: alert trailer only, not running.
+    PackageRtDecoder::Result r = dec.handleAppData(sampleMessage(0x04), 2LL);
+    QCOMPARE(r.kind, PackageRtDecoder::SampleLine);
+
+    const QJsonObject o = decodedObject(r.line);
+    QVERIFY(o.contains("pitch"));
+    QVERIFY(!o.contains("setpoint"));
+}
+
+void TstPackageRtDecoder::sample_shortFrameIsAnError()
+{
+    PackageRtDecoder dec;
+    dec.handleAppData(idsMessage(), 1LL);
+
+    QByteArray msg = sampleMessage(0x05);
+    msg.chop(4);
+
+    PackageRtDecoder::Result r = dec.handleAppData(msg, 3LL);
+    QCOMPARE(r.kind, PackageRtDecoder::ErrorLine);
+
+    const QJsonObject o = decodedObject(r.line);
+    QCOMPARE(o["error"].toString(), QString("frame layout mismatch"));
+    QCOMPARE(o["expected"].toInt(), 25);
+    QCOMPARE(o["actual"].toInt(), 21);
+
+    // Samples stay suppressed until a fresh id list arrives.
+    PackageRtDecoder::Result again = dec.handleAppData(sampleMessage(0x05), 4LL);
+    QCOMPARE(again.kind, PackageRtDecoder::NoResult);
+}
+
+void TstPackageRtDecoder::sample_longFrameIgnoresTrailingBytes()
+{
+    PackageRtDecoder dec;
+    dec.handleAppData(idsMessage(), 1LL);
+
+    QByteArray msg = sampleMessage(0x05);
+    msg.append(beU32(0xDEADBEEF));   // a future Refloat appends to the trailer
+
+    PackageRtDecoder::Result r = dec.handleAppData(msg, 5LL);
+    QCOMPARE(r.kind, PackageRtDecoder::SampleLine);
+    QCOMPARE(float(decodedObject(r.line)["setpoint"].toDouble()), 0.333251953125f);
+}
+
+void TstPackageRtDecoder::sample_beforeIdsYieldsNothing()
+{
+    PackageRtDecoder dec;
+    PackageRtDecoder::Result r = dec.handleAppData(sampleMessage(0x05), 6LL);
+    QCOMPARE(r.kind, PackageRtDecoder::NoResult);
 }
 
 QTEST_APPLESS_MAIN(TstPackageRtDecoder)

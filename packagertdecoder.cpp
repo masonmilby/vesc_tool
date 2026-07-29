@@ -200,12 +200,106 @@ PackageRtDecoder::Result PackageRtDecoder::handleInfo(const QByteArray &p, qint6
     return Result();
 }
 
-// Filled in by Task 2.
 PackageRtDecoder::Result PackageRtDecoder::handleSample(const QByteArray &p, qint64 hostEpochMs)
 {
-    Q_UNUSED(p)
-    Q_UNUSED(hostEpochMs)
-    return Result();
+    if (!mHaveIds || mSuppressSamples) {
+        return Result();
+    }
+
+    if (p.size() < 10) {
+        QJsonObject extra;
+        extra["expected"] = 10;
+        extra["actual"] = p.size();
+        mSuppressSamples = true;
+        return errorResult("frame layout mismatch", extra, hostEpochMs);
+    }
+
+    const quint8 mask = quint8(p.at(0));
+    const bool running = (mask & 0x01) != 0;
+    const bool charging = (mask & 0x02) != 0;
+    const bool hasAlerts = (mask & 0x04) != 0;
+
+    const int expected = 10
+        + 2 * mIdleIds.size()
+        + (running ? 2 * mRuntimeIds.size() : 0)
+        + (charging ? 4 : 0)
+        + (hasAlerts ? 9 : 0);
+
+    if (p.size() < expected) {
+        QJsonObject extra;
+        extra["expected"] = expected;
+        extra["actual"] = p.size();
+        mSuppressSamples = true;
+        return errorResult("frame layout mismatch", extra, hostEpochMs);
+    }
+
+    const quint8 extraFlags = quint8(p.at(1));
+
+    int ind = 2;
+    quint32 ticks = 0;
+    for (int i = 0; i < 4; i++) {
+        ticks = (ticks << 8) | quint8(p.at(ind++));
+    }
+    quint32 stateFlags = 0;
+    for (int i = 0; i < 4; i++) {
+        stateFlags = (stateFlags << 8) | quint8(p.at(ind++));
+    }
+
+    QJsonObject o;
+    o["type"] = "sample";
+    o["t"] = hostEpochMs;
+    o["pkg_ticks"] = double(ticks);
+
+    o["mode"] = int((stateFlags >> 28) & 0x3);
+    o["state"] = int((stateFlags >> 24) & 0x3);
+    o["footpad"] = int((stateFlags >> 22) & 0x3);
+    o["charging"] = ((stateFlags >> 21) & 0x1) != 0;
+    o["fatal_error"] = ((stateFlags >> 20) & 0x1) != 0;
+    o["darkride"] = ((stateFlags >> 17) & 0x1) != 0;
+    o["wheelslip"] = ((stateFlags >> 16) & 0x1) != 0;
+    o["sat"] = int((stateFlags >> 12) & 0xF);
+    o["stop_condition"] = int((stateFlags >> 8) & 0xF);
+    o["beep_reason"] = int(stateFlags & 0xFF);
+    o["state_flags"] = QString("0x%1").arg(stateFlags, 8, 16, QChar('0'));
+    o["recording"] = (extraFlags & 0x01) != 0;
+
+    for (int i = 0; i < mIdleIds.size(); i++) {
+        const quint16 raw = (quint16(quint8(p.at(ind))) << 8) | quint8(p.at(ind + 1));
+        ind += 2;
+        o[mIdleIds.at(i)] = double(float16ToFloat(raw));
+    }
+
+    if (running) {
+        for (int i = 0; i < mRuntimeIds.size(); i++) {
+            const quint16 raw = (quint16(quint8(p.at(ind))) << 8) | quint8(p.at(ind + 1));
+            ind += 2;
+            o[mRuntimeIds.at(i)] = double(float16ToFloat(raw));
+        }
+    }
+
+    if (charging) {
+        const quint16 cur = (quint16(quint8(p.at(ind))) << 8) | quint8(p.at(ind + 1));
+        ind += 2;
+        const quint16 volt = (quint16(quint8(p.at(ind))) << 8) | quint8(p.at(ind + 1));
+        ind += 2;
+        o["charging.current"] = double(float16ToFloat(cur));
+        o["charging.voltage"] = double(float16ToFloat(volt));
+    }
+
+    if (hasAlerts) {
+        quint32 alerts = 0;
+        for (int i = 0; i < 4; i++) {
+            alerts = (alerts << 8) | quint8(p.at(ind++));
+        }
+        ind += 4;   // reserved
+        o["alerts"] = double(alerts);
+        o["fw_fault"] = int(quint8(p.at(ind++)));
+    }
+
+    Result r;
+    r.kind = SampleLine;
+    r.line = toLine(o);
+    return r;
 }
 
 // Filled in by Task 3.
