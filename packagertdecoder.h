@@ -37,6 +37,9 @@ public:
     void reset();
 
     bool isReady() const;
+    // True once a frame-layout mismatch has suppressed sample decoding; only a fresh id
+    // list (handleAppData with a command-32 payload) or reset() clears it.
+    bool isSuppressed() const;
     QStringList idleIds() const;
     QStringList runtimeIds() const;
 

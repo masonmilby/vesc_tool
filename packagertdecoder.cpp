@@ -29,6 +29,11 @@ bool PackageRtDecoder::isReady() const
     return mHaveInfo && mHaveIds;
 }
 
+bool PackageRtDecoder::isSuppressed() const
+{
+    return mSuppressSamples;
+}
+
 QStringList PackageRtDecoder::idleIds() const
 {
     return mIdleIds;

@@ -124,14 +124,10 @@ int HttpStatsServer::targetRateHz() const
 
 void HttpStatsServer::setHeaderLine(const QByteArray &line)
 {
+    // Caches only. A caller that also wants this line in an already-open record file (or
+    // sent to stream clients) calls publishLine() itself — writing it here too would
+    // double it up whenever a recording is open when a handshake completes.
     mHeaderLine = line;
-    if (!line.isEmpty() && mRecordFile.isOpen()) {
-        if (mRecordFile.write(line) < 0) {
-            closeRecordFile();
-        } else {
-            mRecordLines++;
-        }
-    }
 }
 
 bool HttpStatsServer::openRecordFile(QString outDirectory)
@@ -165,11 +161,9 @@ bool HttpStatsServer::openRecordFile(QString outDirectory)
     mRecordLines = 0;
 
     if (!mHeaderLine.isEmpty()) {
-        if (mRecordFile.write(mHeaderLine) < 0) {
-            closeRecordFile();
+        if (!writeRecordLine(mHeaderLine)) {
             return false;
         }
-        mRecordLines++;
     }
 
     emitSinksActive();
@@ -183,6 +177,22 @@ void HttpStatsServer::closeRecordFile()
         mRecordFile.close();
     }
     emitSinksActive();
+}
+
+bool HttpStatsServer::writeRecordLine(const QByteArray &line)
+{
+    // Compare against line.size() rather than checking for a negative return: a partial
+    // write (e.g. disk full mid-line) returns a non-negative count that is still a failure,
+    // and would otherwise leave one truncated line mid-file.
+    const qint64 written = mRecordFile.write(line);
+    if (written != line.size()) {
+        const QString reason = mRecordFile.errorString();
+        closeRecordFile();
+        emit recordFailed(reason.isEmpty() ? QString("telemetry file write failed") : reason);
+        return false;
+    }
+    mRecordLines++;
+    return true;
 }
 
 bool HttpStatsServer::isRecordOpen() const
@@ -246,7 +256,9 @@ void HttpStatsServer::publishLine(const QByteArray &line)
         if (dropped > 0) {
             // A dropped-lines notice is its own line, so sample lines stay byte-identical
             // across every sink.
-            QByteArray notice = "{\"type\":\"event\",\"event\":\"dropped\",\"n\":";
+            QByteArray notice = "{\"type\":\"event\",\"t\":";
+            notice += QByteArray::number(QDateTime::currentMSecsSinceEpoch());
+            notice += ",\"event\":\"dropped\",\"n\":";
             notice += QByteArray::number(qulonglong(dropped));
             notice += "}\n";
             sock->write(notice);
@@ -264,18 +276,23 @@ void HttpStatsServer::publishLine(const QByteArray &line)
     }
 
     if (mRecordFile.isOpen()) {
-        if (mRecordFile.write(line) < 0) {
-            // A failed write means a full or unwritable target. Stop rather than truncate
-            // a capture silently.
-            closeRecordFile();
-        } else {
-            mRecordLines++;
-        }
+        // A failed write means a full or unwritable target; writeRecordLine() closes the
+        // file and emits recordFailed() rather than truncating a capture silently.
+        writeRecordLine(line);
     }
 }
 
 void HttpStatsServer::handleRtRequest(QTcpSocket *sock, const QByteArray &request)
 {
+    // A second GET /rt on a socket already registered as a stream client (e.g. a client
+    // resending the request on a still-open connection) must not register it twice —
+    // that would double every response header, event and sample line sent to it.
+    for (int i = 0; i < mStreamClients.size(); i++) {
+        if (mStreamClients.at(i).sock == sock) {
+            return;
+        }
+    }
+
     const QByteArray target = request.mid(4, request.indexOf(' ', 4) - 4);
     const QUrlQuery query(QUrl::fromEncoded(target).query());
 
@@ -306,7 +323,10 @@ void HttpStatsServer::handleRtRequest(QTcpSocket *sock, const QByteArray &reques
     if (!mHeaderLine.isEmpty()) {
         sock->write(mHeaderLine);
     } else {
-        sock->write("{\"type\":\"event\",\"event\":\"waiting\"}\n");
+        QByteArray waiting = "{\"type\":\"event\",\"t\":";
+        waiting += QByteArray::number(QDateTime::currentMSecsSinceEpoch());
+        waiting += ",\"event\":\"waiting\"}\n";
+        sock->write(waiting);
     }
 
     emitSinksActive();

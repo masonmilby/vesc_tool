@@ -40,8 +40,9 @@ public:
 
 signals:
     void pollRequested();
-    void rtPollRequested();
     void sinksActiveChanged(bool active);
+    // Emitted when a record-file write fails; the sink is already closed by the time this fires.
+    void recordFailed(const QString &reason);
 
 private slots:
     void newConnection();
@@ -56,6 +57,7 @@ private:
     void handleRtRequest(QTcpSocket *sock, const QByteArray &request);
     void removeStreamClient(QTcpSocket *sock);
     void emitSinksActive();
+    bool writeRecordLine(const QByteArray &line);
 
     QTcpServer *mServer;
     QTimer *mPollTimer;

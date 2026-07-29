@@ -240,6 +240,15 @@ VescInterface::VescInterface(QObject *parent) : QObject(parent)
     connect(this, &VescInterface::portConnectedChanged, this, [this]() {
         mHttpStatsServer->setConnected(isPortConnected());
     });
+    connect(mHttpStatsServer, &HttpStatsServer::recordFailed, this, [this](QString reason) {
+        // The sink is already closed by the time this fires; surface it the same way as
+        // every other user-visible problem, and let an attached /rt consumer see it too.
+        emitMessageDialog("Record Telemetry",
+                          "Telemetry recording stopped: " + reason,
+                          false, false);
+        mHttpStatsServer->publishLine(PackageRtDecoder::eventLine(
+            "record failed: " + reason, QDateTime::currentMSecsSinceEpoch()));
+    });
 
     mRtDumpRaw = !qgetenv("VESC_STATS_DUMP_RAW").isEmpty();
     mRtHandshakeTries = 0;
@@ -292,6 +301,23 @@ VescInterface::VescInterface(QObject *parent) : QObject(parent)
             mCommands->sendCustomAppData(PackageRtDecoder::requestInfo());
             mCommands->sendCustomAppData(PackageRtDecoder::requestIds());
             return;
+        }
+
+        if (mRtDecoder.isSuppressed()) {
+            // A frame-layout mismatch already reported itself as an error line; polling
+            // at 10-100 Hz for a response that will never decode is pointless traffic.
+            // A fresh id list (via handleAppData) or a reconnect (via reset()) is what
+            // clears mSuppressSamples and lets sampling resume.
+            mRtPollTimer->stop();
+            return;
+        }
+
+        // Last-writer-wins for ?hz=N: a client attaching, or a query on an already-attached
+        // client, updates mTargetRateHz immediately, but the watchdog only reads it back
+        // here on the ready path — the handshake cadence above must stay decoupled from it.
+        const int wantIntervalMs = 1000 / mHttpStatsServer->targetRateHz();
+        if (mRtPollTimer->interval() != wantIntervalMs) {
+            mRtPollTimer->setInterval(wantIntervalMs);
         }
 
         mCommands->sendCustomAppData(PackageRtDecoder::requestSample());

@@ -80,7 +80,7 @@ static void showHelp()
     qDebug() << "--about : Show about text";
     qDebug() << "--version : Show VESC Tool version information on one line";
     qDebug() << "--tcpServer [port] : Connect to VESC and start TCP server on [port]";
-    qDebug() << "--statsServer [port] : Connect to VESC and serve realtime values as JSON on [port]";
+    qDebug() << "--statsServer [port] : Start the localhost stats/NDJSON telemetry server on [port]. Does not connect to a VESC unless --vescPort or --retryConn is also given.";
     qDebug() << "--statsServerRecord [dir] : Record the NDJSON telemetry stream to a file in [dir]";
     qDebug() << "--loadQml [file] : Load QML UI from file instead of the regular VESC Tool UI";
     qDebug() << "--loadQmlVesc : Load QML UI from the connected VESC instead of the regular VESC Tool UI";
@@ -1606,6 +1606,16 @@ int main(int argc, char *argv[])
         vesc->fwConfig()->loadParamsXml(Utility::configPath("fw.xml"));
         Utility::configLoadLatest(vesc);
 
+        // A board connection is opt-in here: bare --statsServer must keep starting the
+        // server and nothing else (pebble_vesc's headless smoke test depends on exactly
+        // that). Only attempt to connect when the user asked for one.
+        const bool attemptConnection = !vescPort.isEmpty() || retryConn;
+
+        if (!statsRecordDir.isEmpty() && !attemptConnection) {
+            qWarning() << "--statsServerRecord given without --vescPort or --retryConn:"
+                       << "no VESC connection will be attempted, so the recording will stay empty.";
+        }
+
         QTimer::singleShot(10, [&]() {
             if (!vesc->statsServerStart(statsPort)) {
                 qCritical() << "Could not start stats server on port" << statsPort;
@@ -1619,6 +1629,9 @@ int main(int argc, char *argv[])
                     return;
                 }
                 qInfo() << "Recording telemetry to" << vesc->statsRecordFilePath();
+            }
+            if (attemptConnection) {
+                connTimer.start();
             }
         });
     } else if (isTcpHub) {

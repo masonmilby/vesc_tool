@@ -126,6 +126,8 @@ private slots:
     void header_emittedWhenInfoAndIdsBothPresent();
     void header_notEmittedUntilBothArrive();
     void header_truncatedInfoIsAnError();
+    void wireBytes_requestCommands();
+    void wireBytes_eventLine();
 };
 
 void TstPackageRtDecoder::float16_knownValues()
@@ -241,6 +243,7 @@ void TstPackageRtDecoder::sample_shortFrameIsAnError()
     QCOMPARE(o["actual"].toInt(), 21);
 
     // Samples stay suppressed until a fresh id list arrives.
+    QCOMPARE(dec.isSuppressed(), true);
     PackageRtDecoder::Result again = dec.handleAppData(sampleMessage(0x05), 4LL);
     QCOMPARE(again.kind, PackageRtDecoder::NoResult);
 }
@@ -311,6 +314,41 @@ void TstPackageRtDecoder::header_truncatedInfoIsAnError()
     PackageRtDecoder::Result r = dec.handleAppData(msg, 3LL);
     QCOMPARE(r.kind, PackageRtDecoder::ErrorLine);
     QCOMPARE(decodedObject(r.line)["error"].toString(), QString("truncated package info"));
+}
+
+// Hand-verified against Refloat's cmd_info and on_command_received: package id 101,
+// COMMAND_INFO=0 (version 2, flags 0), COMMAND_REALTIME_DATA_INTERNAL_IDS=32,
+// COMMAND_REALTIME_DATA_INTERNAL=31. A typo in any of these silently never starts the
+// handshake, and with no hardware in the loop this is the only thing that would catch it.
+void TstPackageRtDecoder::wireBytes_requestCommands()
+{
+    QByteArray info;
+    info.append(char(101));
+    info.append(char(0));
+    info.append(char(2));
+    info.append(char(0));
+    QCOMPARE(PackageRtDecoder::requestInfo(), info);
+
+    QByteArray ids;
+    ids.append(char(101));
+    ids.append(char(32));
+    QCOMPARE(PackageRtDecoder::requestIds(), ids);
+
+    QByteArray sample;
+    sample.append(char(101));
+    sample.append(char(31));
+    QCOMPARE(PackageRtDecoder::requestSample(), sample);
+}
+
+void TstPackageRtDecoder::wireBytes_eventLine()
+{
+    const QByteArray line = PackageRtDecoder::eventLine("disconnected", 1785312345678LL);
+    QVERIFY(line.endsWith('\n'));
+
+    const QJsonObject o = decodedObject(line);
+    QCOMPARE(o["type"].toString(), QString("event"));
+    QCOMPARE(qint64(o["t"].toDouble()), 1785312345678LL);
+    QCOMPARE(o["event"].toString(), QString("disconnected"));
 }
 
 QTEST_APPLESS_MAIN(TstPackageRtDecoder)
