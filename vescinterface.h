@@ -47,6 +47,7 @@
 #include "tcpserversimple.h"
 #include "udpserversimple.h"
 #include "httpstatsserver.h"
+#include "packagertdecoder.h"
 
 #ifdef HAS_BLUETOOTH
 #include "bleuart.h"
@@ -373,6 +374,10 @@ private:
     QStringList mPairedUuids;
     TcpServerSimple *mTcpServer;
     HttpStatsServer *mHttpStatsServer;
+    PackageRtDecoder mRtDecoder;
+    QTimer *mRtPollTimer;
+    int mRtHandshakeTries;
+    bool mRtDumpRaw;
     UdpServerSimple *mUdpServer;
     QTimer *mTimerBroadcast;
     QTimer *mTimerConfigUpdate;

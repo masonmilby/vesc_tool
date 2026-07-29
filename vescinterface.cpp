@@ -237,6 +237,83 @@ VescInterface::VescInterface(QObject *parent) : QObject(parent)
         mHttpStatsServer->setConnected(isPortConnected());
     });
 
+    mRtDumpRaw = !qgetenv("VESC_STATS_DUMP_RAW").isEmpty();
+    mRtHandshakeTries = 0;
+
+    mRtPollTimer = new QTimer(this);
+    mRtPollTimer->setInterval(1000 / 10);
+
+    connect(mCommands, &Commands::customAppDataReceived, this, [this](QByteArray data) {
+        if (mRtDumpRaw && data.size() >= 2 && quint8(data.at(0)) == 101) {
+            qDebug() << "refloat app data" << data.toHex();
+        }
+
+        PackageRtDecoder::Result r =
+            mRtDecoder.handleAppData(data, QDateTime::currentMSecsSinceEpoch());
+
+        switch (r.kind) {
+        case PackageRtDecoder::HeaderLine:
+            mHttpStatsServer->setHeaderLine(r.line);
+            mHttpStatsServer->publishLine(r.line);
+            break;
+        case PackageRtDecoder::SampleLine:
+            mHttpStatsServer->publishLine(r.line);
+            mRtPollTimer->start();   // restart: someone just polled, we need not
+            break;
+        case PackageRtDecoder::ErrorLine:
+            mHttpStatsServer->publishLine(r.line);
+            break;
+        case PackageRtDecoder::NoResult:
+            break;
+        }
+    });
+
+    connect(mRtPollTimer, &QTimer::timeout, this, [this]() {
+        if (!isPortConnected() || !mHttpStatsServer->sinksActive()) {
+            return;
+        }
+
+        if (!mRtDecoder.isReady()) {
+            if (mRtHandshakeTries >= 3) {
+                mHttpStatsServer->publishLine(PackageRtDecoder::eventLine(
+                    "no refloat rt-data ids", QDateTime::currentMSecsSinceEpoch()));
+                mRtPollTimer->stop();
+                return;
+            }
+            mRtHandshakeTries++;
+            mCommands->sendCustomAppData(PackageRtDecoder::requestInfo());
+            mCommands->sendCustomAppData(PackageRtDecoder::requestIds());
+            return;
+        }
+
+        mCommands->sendCustomAppData(PackageRtDecoder::requestSample());
+    });
+
+    connect(mHttpStatsServer, &HttpStatsServer::sinksActiveChanged, this, [this](bool active) {
+        if (active) {
+            mRtPollTimer->setInterval(1000 / mHttpStatsServer->targetRateHz());
+            mRtPollTimer->start();
+        } else {
+            mRtPollTimer->stop();
+        }
+    });
+
+    connect(this, &VescInterface::portConnectedChanged, this, [this]() {
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        if (isPortConnected()) {
+            mRtDecoder.reset();
+            mRtHandshakeTries = 0;
+            mHttpStatsServer->setHeaderLine(QByteArray());
+            mHttpStatsServer->publishLine(PackageRtDecoder::eventLine("connected", now));
+            if (mHttpStatsServer->sinksActive()) {
+                mRtPollTimer->start();
+            }
+        } else {
+            mRtPollTimer->stop();
+            mHttpStatsServer->publishLine(PackageRtDecoder::eventLine("disconnected", now));
+        }
+    });
+
     mTimerBroadcast = new QTimer(this);
     mTimerBroadcast->setInterval(1000);
     mTimerBroadcast->start();
