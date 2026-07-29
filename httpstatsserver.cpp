@@ -125,14 +125,21 @@ int HttpStatsServer::targetRateHz() const
 void HttpStatsServer::setHeaderLine(const QByteArray &line)
 {
     mHeaderLine = line;
-    if (mRecordFile.isOpen()) {
-        mRecordFile.write(line);
-        mRecordLines++;
+    if (!line.isEmpty() && mRecordFile.isOpen()) {
+        if (mRecordFile.write(line) < 0) {
+            closeRecordFile();
+        } else {
+            mRecordLines++;
+        }
     }
 }
 
 bool HttpStatsServer::openRecordFile(QString outDirectory)
 {
+    if (isRecordOpen()) {
+        closeRecordFile();
+    }
+
     if (outDirectory.startsWith("file:/")) {
         outDirectory.remove(0, 6);
     }
@@ -158,7 +165,10 @@ bool HttpStatsServer::openRecordFile(QString outDirectory)
     mRecordLines = 0;
 
     if (!mHeaderLine.isEmpty()) {
-        mRecordFile.write(mHeaderLine);
+        if (mRecordFile.write(mHeaderLine) < 0) {
+            closeRecordFile();
+            return false;
+        }
         mRecordLines++;
     }
 
