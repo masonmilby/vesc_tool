@@ -3055,6 +3055,16 @@ bool VescInterface::statsServerIsRunning()
     return mHttpStatsServer->isServerRunning();
 }
 
+int VescInterface::statsRtRateHz()
+{
+    return mHttpStatsServer->targetRateHz();
+}
+
+void VescInterface::setStatsRtRateHz(int hz)
+{
+    mHttpStatsServer->setTargetRateHz(hz);
+}
+
 bool VescInterface::openStatsRecordFile(QString outDirectory)
 {
     const bool res = mHttpStatsServer->openRecordFile(outDirectory);

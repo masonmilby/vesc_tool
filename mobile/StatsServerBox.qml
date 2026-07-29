@@ -48,6 +48,29 @@ Item {
         }
 
         Text {
+            text: "Rate (Hz)"
+            color: Utility.getAppHexColor("lightText")
+            Layout.fillWidth: true
+        }
+
+        SpinBox {
+            id: rateBox
+            from: 1
+            to: 100
+            value: 10
+            editable: true
+            Layout.fillWidth: true
+
+            // Applies while streaming or recording: the poll watchdog re-reads the rate
+            // every tick, so a change takes effect within one sample period.
+            onValueChanged: VescIf.setStatsRtRateHz(value)
+
+            QSettings.Settings {
+                property alias stats_rt_rate_hz: rateBox.value
+            }
+        }
+
+        Text {
             text: "Log dir"
             color: Utility.getAppHexColor("lightText")
             Layout.fillWidth: true

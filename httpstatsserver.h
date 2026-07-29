@@ -30,6 +30,9 @@ public:
     void setHeaderLine(const QByteArray &line);
     bool sinksActive() const;
     int targetRateHz() const;
+    // Clamped to the same 1-100 Hz range as the /rt "hz" query parameter; whichever
+    // sets it last wins, so the UI field and an HTTP client share one value.
+    void setTargetRateHz(int hz);
 
     bool openRecordFile(QString outDirectory);
     void closeRecordFile();

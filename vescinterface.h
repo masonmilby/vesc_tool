@@ -222,6 +222,9 @@ public:
     Q_INVOKABLE void statsServerStop();
     Q_INVOKABLE bool statsServerIsRunning();
 
+    Q_INVOKABLE int statsRtRateHz();
+    Q_INVOKABLE void setStatsRtRateHz(int hz);
+
     Q_INVOKABLE bool openStatsRecordFile(QString outDirectory);
     Q_INVOKABLE void closeStatsRecordFile();
     Q_INVOKABLE bool isStatsRecordOpen();

@@ -122,6 +122,11 @@ int HttpStatsServer::targetRateHz() const
     return mTargetRateHz;
 }
 
+void HttpStatsServer::setTargetRateHz(int hz)
+{
+    mTargetRateHz = qBound(kMinRtRateHz, hz, kMaxRtRateHz);
+}
+
 void HttpStatsServer::setHeaderLine(const QByteArray &line)
 {
     // Caches only. A caller that also wants this line in an already-open record file (or
@@ -300,7 +305,7 @@ void HttpStatsServer::handleRtRequest(QTcpSocket *sock, const QByteArray &reques
         bool ok = false;
         const int hz = query.queryItemValue("hz").toInt(&ok);
         if (ok) {
-            mTargetRateHz = qBound(kMinRtRateHz, hz, kMaxRtRateHz);
+            setTargetRateHz(hz);
         }
     }
 
