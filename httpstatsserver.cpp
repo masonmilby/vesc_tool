@@ -46,8 +46,17 @@ bool HttpStatsServer::startServer(int port)
 void HttpStatsServer::stopServer()
 {
     mPollTimer->stop();
-    for (int i = 0; i < mStreamClients.size(); i++) {
-        mStreamClients.at(i).sock->disconnectFromHost();
+    int i = 0;
+    while (i < mStreamClients.size()) {
+        QTcpSocket * const sock = mStreamClients.at(i).sock;
+        sock->disconnectFromHost();
+        // disconnectFromHost() can synchronously emit disconnected() when there's no
+        // pending write buffer, reentering removeStreamClient() and shifting the list
+        // down by one. Only advance if this entry is still the one we just processed;
+        // otherwise whatever shifted into i is visited next instead of being skipped.
+        if (i < mStreamClients.size() && mStreamClients.at(i).sock == sock) {
+            i++;
+        }
     }
     mStreamClients.clear();
     emitSinksActive();
@@ -137,25 +146,40 @@ void HttpStatsServer::removeStreamClient(QTcpSocket *sock)
 
 void HttpStatsServer::publishLine(const QByteArray &line)
 {
-    for (int i = 0; i < mStreamClients.size(); i++) {
-        StreamClient &c = mStreamClients[i];
+    // sock->write() below can synchronously trigger sock's disconnected() signal (e.g. the
+    // peer already closed its end), reentering removeStreamClient() and removing this entry
+    // from mStreamClients mid-loop. So each iteration reads what it needs into locals before
+    // writing, and never dereferences a container reference afterwards; the container is
+    // only touched again once we've checked whether this entry is still there.
+    int i = 0;
+    while (i < mStreamClients.size()) {
+        QTcpSocket * const sock = mStreamClients.at(i).sock;
+        const quint64 dropped = mStreamClients.at(i).dropped;
 
-        if (c.sock->bytesToWrite() > kStreamBufferCapByte) {
-            c.dropped++;
+        if (sock->bytesToWrite() > kStreamBufferCapByte) {
+            mStreamClients[i].dropped = dropped + 1;
+            i++;
             continue;
         }
 
-        if (c.dropped > 0) {
+        if (dropped > 0) {
             // A dropped-lines notice is its own line, so sample lines stay byte-identical
             // across every sink.
             QByteArray notice = "{\"type\":\"event\",\"event\":\"dropped\",\"n\":";
-            notice += QByteArray::number(qulonglong(c.dropped));
+            notice += QByteArray::number(qulonglong(dropped));
             notice += "}\n";
-            c.sock->write(notice);
-            c.dropped = 0;
+            sock->write(notice);
         }
 
-        c.sock->write(line);
+        sock->write(line);
+
+        // If this client is still at i, clear its dropped count and move to the next one;
+        // if it was removed by a reentrant disconnect above, don't advance — whatever
+        // shifted into i is the next client to process, not one to skip.
+        if (i < mStreamClients.size() && mStreamClients.at(i).sock == sock) {
+            mStreamClients[i].dropped = 0;
+            i++;
+        }
     }
 }
 
