@@ -1,6 +1,7 @@
 #include "httpstatsserver.h"
 #include <QHostAddress>
 #include <QJsonObject>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QUrl>
 #include <QUrlQuery>
@@ -14,6 +15,47 @@ static constexpr int kMinRtRateHz         = 1;
 static constexpr int kMaxRtRateHz         = 100;
 static constexpr int kStreamBufferCapByte = 256 * 1024;
 
+// /term. The command is sent only after a fresh sample shows the board not running; no
+// sample inside the wait refuses too, so the check fails closed. A reply is complete once
+// the board's prints pause for the quiet window, and never later than the cap.
+static constexpr int kTermSampleWaitMs    = 500;
+static constexpr int kTermQuietMs         = 250;
+static constexpr int kTermCapMs           = 2000;
+static constexpr int kRefloatStateRunning = 3;   // Refloat RunState STATE_RUNNING
+
+static QByteArray httpReason(int status)
+{
+    switch (status) {
+    case 200: return "OK";
+    case 400: return "Bad Request";
+    case 404: return "Not Found";
+    case 409: return "Conflict";
+    case 423: return "Locked";
+    case 503: return "Service Unavailable";
+    default:  return "";
+    }
+}
+
+static void writeJson(QTcpSocket *sock, int status, const QByteArray &json)
+{
+    QByteArray resp = "HTTP/1.1 " + QByteArray::number(status) + " " + httpReason(status) + "\r\n";
+    resp += "Content-Type: application/json\r\n";
+    resp += "Access-Control-Allow-Origin: *\r\n";
+    resp += "Content-Length: " + QByteArray::number(json.size()) + "\r\n";
+    resp += "Connection: close\r\n\r\n";
+    resp += json;
+    sock->write(resp);
+    sock->flush();
+    sock->disconnectFromHost();
+}
+
+static QByteArray errorJson(const char *error)
+{
+    QJsonObject o;
+    o["error"] = error;
+    return QJsonDocument(o).toJson(QJsonDocument::Compact);
+}
+
 HttpStatsServer::HttpStatsServer(QObject *parent) : QObject(parent)
 {
     mServer = new QTcpServer(this);
@@ -23,8 +65,38 @@ HttpStatsServer::HttpStatsServer(QObject *parent) : QObject(parent)
     mTargetRateHz = kDefaultRtRateHz;
     mSinksWereActive = false;
     mRecordLines = 0;
+    mTerm.sock = nullptr;
 
     connect(mServer, &QTcpServer::newConnection, this, &HttpStatsServer::newConnection);
+
+    mTermSampleTimer = new QTimer(this);
+    mTermSampleTimer->setSingleShot(true);
+    mTermSampleTimer->setInterval(kTermSampleWaitMs);
+    connect(mTermSampleTimer, &QTimer::timeout, this, [this]() {
+        QJsonObject o;
+        o["error"] = "no sample from board";
+        respondTerm(503, o);
+    });
+
+    const auto finishTerm = [this]() {
+        QJsonObject o;
+        o["cmd"] = mTerm.cmd;
+        o["state"] = mTerm.state;
+        QJsonArray lines;
+        for (const QString &l : mTerm.lines) {
+            lines.append(l);
+        }
+        o["lines"] = lines;
+        respondTerm(200, o);
+    };
+    mTermQuietTimer = new QTimer(this);
+    mTermQuietTimer->setSingleShot(true);
+    mTermQuietTimer->setInterval(kTermQuietMs);
+    connect(mTermQuietTimer, &QTimer::timeout, this, finishTerm);
+    mTermCapTimer = new QTimer(this);
+    mTermCapTimer->setSingleShot(true);
+    mTermCapTimer->setInterval(kTermCapMs);
+    connect(mTermCapTimer, &QTimer::timeout, this, finishTerm);
 
     mPollTimer->setInterval(kPollIntervalMs);
     connect(mPollTimer, &QTimer::timeout, this, [this]() {
@@ -362,6 +434,11 @@ void HttpStatsServer::newConnection()
                 return;
             }
 
+            if (path == "/term") {
+                handleTermRequest(sock, req);
+                return;
+            }
+
             if (path != "/" && path != "/stats") {
                 QByteArray resp = "HTTP/1.1 404 Not Found\r\n";
                 resp += "Content-Length: 0\r\n";
@@ -373,18 +450,98 @@ void HttpStatsServer::newConnection()
             }
 
             mLastClientPoll.restart();
-
-            QByteArray body = buildJson();
-            QByteArray resp = "HTTP/1.1 200 OK\r\n";
-            resp += "Content-Type: application/json\r\n";
-            resp += "Access-Control-Allow-Origin: *\r\n";
-            resp += "Content-Length: " + QByteArray::number(body.size()) + "\r\n";
-            resp += "Connection: close\r\n\r\n";
-            resp += body;
-            sock->write(resp);
-            sock->flush();
-            sock->disconnectFromHost();
+            writeJson(sock, 200, buildJson());
         });
         connect(sock, &QTcpSocket::disconnected, sock, &QTcpSocket::deleteLater);
     }
+}
+
+void HttpStatsServer::handleTermRequest(QTcpSocket *sock, const QByteArray &request)
+{
+    const QByteArray target = request.mid(4, request.indexOf(' ', 4) - 4);
+    const QString cmd =
+        QUrlQuery(QUrl::fromEncoded(target)).queryItemValue("cmd", QUrl::FullyDecoded).trimmed();
+
+    if (cmd.isEmpty()) {
+        writeJson(sock, 400, errorJson("missing cmd"));
+        return;
+    }
+    if (!mConnected) {
+        writeJson(sock, 503, errorJson("no board connected"));
+        return;
+    }
+    if (mTerm.sock) {
+        writeJson(sock, 409, errorJson("command pending"));
+        return;
+    }
+
+    mTerm.sock = sock;
+    mTerm.cmd = cmd;
+    mTerm.state = -1;
+    mTerm.sent = false;
+    mTerm.lines.clear();
+
+    // A client that hangs up while its request is pending withdraws it: nothing is sent
+    // if the sample has not come back yet, and a reply already in flight is discarded.
+    connect(sock, &QTcpSocket::disconnected, this, [this, sock]() {
+        if (mTerm.sock == sock) {
+            mTermSampleTimer->stop();
+            mTermQuietTimer->stop();
+            mTermCapTimer->stop();
+            mTerm.sock = nullptr;
+        }
+    });
+
+    mTermSampleTimer->start();
+    emit sampleRequested();
+}
+
+void HttpStatsServer::sampleDecoded(int state)
+{
+    if (!mTerm.sock || mTerm.sent) {
+        return;
+    }
+    mTermSampleTimer->stop();
+    mTerm.state = state;
+
+    if (state == kRefloatStateRunning) {
+        QJsonObject o;
+        o["error"] = "board running";
+        o["state"] = state;
+        respondTerm(423, o);
+        return;
+    }
+
+    mTerm.sent = true;
+    mTermQuietTimer->start();
+    mTermCapTimer->start();
+    emit terminalRequested(mTerm.cmd);
+}
+
+void HttpStatsServer::terminalPrint(const QString &text)
+{
+    if (!mTerm.sock || !mTerm.sent) {
+        return;
+    }
+    for (const QString &line : text.split('\n')) {
+        if (!line.isEmpty()) {
+            mTerm.lines.append(line);
+        }
+    }
+    mTermQuietTimer->start();
+}
+
+void HttpStatsServer::respondTerm(int status, const QJsonObject &body)
+{
+    QTcpSocket * const sock = mTerm.sock;
+    if (!sock) {
+        return;
+    }
+    // Clear the slot before writing: the write can synchronously deliver disconnected(),
+    // and that handler must see the request as already retired.
+    mTermSampleTimer->stop();
+    mTermQuietTimer->stop();
+    mTermCapTimer->stop();
+    mTerm.sock = nullptr;
+    writeJson(sock, status, QJsonDocument(body).toJson(QJsonDocument::Compact));
 }

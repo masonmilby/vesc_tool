@@ -22,8 +22,9 @@ public:
     struct Result {
         ResultKind kind;
         QByteArray line;
+        int state;   // Refloat RunState read from a SampleLine's state flags; -1 for any other kind
 
-        Result() : kind(NoResult) {}
+        Result() : kind(NoResult), state(-1) {}
     };
 
     PackageRtDecoder();

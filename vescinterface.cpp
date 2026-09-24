@@ -240,6 +240,21 @@ VescInterface::VescInterface(QObject *parent) : QObject(parent)
     connect(this, &VescInterface::portConnectedChanged, this, [this]() {
         mHttpStatsServer->setConnected(isPortConnected());
     });
+    connect(mHttpStatsServer, &HttpStatsServer::sampleRequested, this, [this]() {
+        // Replies come back in request order, so an unready decoder gets its handshake
+        // ahead of the sample on the same round trip.
+        if (!mRtDecoder.isReady()) {
+            mCommands->sendCustomAppData(PackageRtDecoder::requestInfo());
+            mCommands->sendCustomAppData(PackageRtDecoder::requestIds());
+        }
+        mCommands->sendCustomAppData(PackageRtDecoder::requestSample());
+    });
+    connect(mHttpStatsServer, &HttpStatsServer::terminalRequested, this, [this](QString cmd) {
+        mCommands->sendTerminalCmd(cmd);
+    });
+    connect(mCommands, &Commands::printReceived, this, [this](QString text) {
+        mHttpStatsServer->terminalPrint(text);
+    });
     connect(mHttpStatsServer, &HttpStatsServer::recordFailed, this, [this](QString reason) {
         // The sink is already closed by the time this fires; surface it the same way as
         // every other user-visible problem, and let an attached /rt consumer see it too.
@@ -275,6 +290,7 @@ VescInterface::VescInterface(QObject *parent) : QObject(parent)
             break;
         case PackageRtDecoder::SampleLine:
             mHttpStatsServer->publishLine(r.line);
+            mHttpStatsServer->sampleDecoded(r.state);
             mRtPollTimer->start();   // restart: someone just polled, we need not
             break;
         case PackageRtDecoder::ErrorLine:

@@ -346,6 +346,7 @@ PackageRtDecoder::Result PackageRtDecoder::handleSample(const QByteArray &p, qin
     Result r;
     r.kind = SampleLine;
     r.line = toLine(o);
+    r.state = int((stateFlags >> 24) & 0x3);
     return r;
 }
 
