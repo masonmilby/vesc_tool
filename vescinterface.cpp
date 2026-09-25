@@ -252,7 +252,12 @@ VescInterface::VescInterface(QObject *parent) : QObject(parent)
     connect(mHttpStatsServer, &HttpStatsServer::terminalRequested, this, [this](QString cmd) {
         mCommands->sendTerminalCmd(cmd);
     });
+    // A C package's VESC_IF->printf arrives as a LispBM print, the firmware's own terminal
+    // output as a plain print; a command's reply can use either, so both feed the collector.
     connect(mCommands, &Commands::printReceived, this, [this](QString text) {
+        mHttpStatsServer->terminalPrint(text);
+    });
+    connect(mCommands, &Commands::lispPrintReceived, this, [this](QString text) {
         mHttpStatsServer->terminalPrint(text);
     });
     connect(mHttpStatsServer, &HttpStatsServer::recordFailed, this, [this](QString reason) {
