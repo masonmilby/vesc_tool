@@ -33,7 +33,7 @@ static QByteArray beU16(quint16 v)
     return b;
 }
 
-// Two idle ids ("pitch", "agr.g_cmd") and one runtime id ("setpoint").
+// Two idle ids ("pitch", "agr.q") and one runtime id ("setpoint").
 static QByteArray idsMessage()
 {
     QByteArray msg;
@@ -41,7 +41,7 @@ static QByteArray idsMessage()
     msg.append(char(32));
     msg.append(char(2));
     msg.append(pstr("pitch"));
-    msg.append(pstr("agr.g_cmd"));
+    msg.append(pstr("agr.q"));
     msg.append(char(1));
     msg.append(pstr("setpoint"));
     return msg;
@@ -60,7 +60,7 @@ static QByteArray sampleMessage(quint8 mask)
     msg.append(beU32(184277));         // time.now, in ticks
     msg.append(beU32(stateFlags));
     msg.append(beU16(0xC000));         // pitch      = -2.0
-    msg.append(beU16(0x3C00));         // agr.g_cmd  =  1.0
+    msg.append(beU16(0x3C00));         // agr.q  =  1.0
     if (mask & 0x01) {
         msg.append(beU16(0x3555));     // setpoint   =  0.333251953125
     }
@@ -109,34 +109,33 @@ static QByteArray infoMessage()
     return msg;
 }
 
-// Captured from a live board over BLE: Refloat 1.3.0-beta2, git a3723b92, 2026-07-28.
+// Captured from a live board over BLE: Refloat 1.3.0-beta2, git 7e49d0da, 2026-09-24.
 // Each string is a full custom-app-data message, [packageId=101][cmd]... included, exactly
 // what handleAppData() expects. Refresh with VESC_STATS_DUMP_RAW=1 against real hardware if
 // Refloat's rt_data.h or the frame trailer ever changes.
 static const char *kGoldenInfo58 =
-    "650002005265666c6f6174000000000000000000000000000103006265746132000000000000000000000000000000a3"
-    "723b92000027100000000100";
+    "650002005265666c6f61740000000000000000000000000001030062657461320000000000000000000000000000007e"
+    "49d0da000027100000000100";
 
-static const char *kGoldenIds472 =
-    "65201a0a636f6e74726f6c2e64740c636f6e74726f6c2e66726571057370656564046572706d0763757272656e740b64"
+static const char *kGoldenIds464 =
+    "6520190a636f6e74726f6c2e64740c636f6e74726f6c2e66726571057370656564046572706d0763757272656e740b64"
     "69725f63757272656e740c66696c745f63757272656e740a647574795f6379636c650c626174745f766f6c746167650c"
     "626174745f63757272656e740b6d6f736665745f74656d700a6d6f746f725f74656d700570697463680d62616c616e63"
-    "655f706974636804726f6c6c086164635f6c656674096164635f72696768740c72656d6f74652e696e70757408616772"
-    "2e66616465096167722e675f636d64096167722e67617465730c6167722e726573696475616c0e6167722e76616c6964"
-    "5f667261630a6167722e776569676874096167722e63686f72640c6167722e6e6f64655f6372630c08736574706f696e"
-    "740c6174722e736574706f696e74136272616b655f74696c742e736574706f696e7414746f727175655f74696c742e73"
-    "6574706f696e74127475726e5f74696c742e736574706f696e740f72656d6f74652e736574706f696e740f62616c616e"
-    "63655f63757272656e740e6174722e616363656c5f646966660f6174722e73706565645f626f6f7374146174722e7472"
-    "616e736974696f6e5f626f6f73740e626f6f737465722e746f727175650c6167722e736574706f696e74";
+    "655f706974636804726f6c6c086164635f6c656674096164635f72696768740c72656d6f74652e696e70757405616772"
+    "2e71096167722e6772616465096167722e67617465730e6167722e636c6561725f6e6f73650e6167722e636c6561725f"
+    "7461696c0d6167722e73756d5f72657369640c6167722e6e6f64655f6372630c08736574706f696e740c6174722e7365"
+    "74706f696e74136272616b655f74696c742e736574706f696e7414746f727175655f74696c742e736574706f696e7412"
+    "7475726e5f74696c742e736574706f696e740f72656d6f74652e736574706f696e740f62616c616e63655f6375727265"
+    "6e740e6174722e616363656c5f646966660f6174722e73706565645f626f6f7374146174722e7472616e736974696f6e"
+    "5f626f6f73740e626f6f737465722e746f727175650c6167722e736574706f696e74";
 
-static const char *kGoldenSampleIdle71 =
-    "651f04000002be66020000103c7e628600000000000000000000110857a000004d964d894d224d123d1a1c201c200000"
-    "00000000498000003c000000000057a0000000000000000000";
+static const char *kGoldenSampleIdle69 =
+    "651f0400000dfda0020000103d076284000000000000000000001109573f00004eb14dce4d414d4239b3169a129a0000"
+    "7fff000050607fff7fff7fff50c0000000000000000000";
 
-static const char *kGoldenSampleRunning95 =
-    "651f0500000c011203c010103c4c6286b6b1d71f4207420624b009ba57a080654da84d8b42c142cc41f94276427b0000"
-    "00000000488000003c000000000057a043720000000000000000000045d0000000003c00000000000000000000000000"
-    "00";
+static const char *kGoldenSampleRunning93 =
+    "651f050000301ccf03c000103d5262870000000040de40de40591d17573f15dc4ef14d9fb004a59bba4c4279427b0000"
+    "ae7fb08153e02ef8303bb15650c000000000000080000000000040eb000000003c0000000000000000000000000000";
 
 static QByteArray goldenBytes(const char *hex)
 {
@@ -191,7 +190,7 @@ void TstPackageRtDecoder::ids_populateFieldLists()
     msg.append(char(32));
     msg.append(char(2));
     msg.append(pstr("pitch"));
-    msg.append(pstr("agr.g_cmd"));
+    msg.append(pstr("agr.q"));
     msg.append(char(1));
     msg.append(pstr("setpoint"));
 
@@ -201,7 +200,7 @@ void TstPackageRtDecoder::ids_populateFieldLists()
     // Ids alone are not enough for a header; package info has not arrived.
     QCOMPARE(r.kind, PackageRtDecoder::NoResult);
     QCOMPARE(dec.isReady(), false);
-    QCOMPARE(dec.idleIds(), QStringList() << "pitch" << "agr.g_cmd");
+    QCOMPARE(dec.idleIds(), QStringList() << "pitch" << "agr.q");
     QCOMPARE(dec.runtimeIds(), QStringList() << "setpoint");
 }
 
@@ -235,7 +234,7 @@ void TstPackageRtDecoder::sample_decodesValuesAndState()
     QCOMPARE(qint64(o["pkg_ticks"].toDouble()), 184277LL);
 
     QCOMPARE(float(o["pitch"].toDouble()), -2.0f);
-    QCOMPARE(float(o["agr.g_cmd"].toDouble()), 1.0f);
+    QCOMPARE(float(o["agr.q"].toDouble()), 1.0f);
     QCOMPARE(float(o["setpoint"].toDouble()), 0.333251953125f);
 
     QCOMPARE(o["state"].toInt(), 3);
@@ -330,7 +329,7 @@ void TstPackageRtDecoder::header_emittedWhenInfoAndIdsBothPresent()
 
     const QJsonArray idle = o["fields_idle"].toArray();
     QCOMPARE(idle.size(), 2);
-    QCOMPARE(idle.at(1).toString(), QString("agr.g_cmd"));
+    QCOMPARE(idle.at(1).toString(), QString("agr.q"));
     QCOMPARE(o["fields_runtime"].toArray().size(), 1);
 }
 
@@ -388,23 +387,23 @@ void TstPackageRtDecoder::wireBytes_eventLine()
     QCOMPARE(o["event"].toString(), QString("disconnected"));
 }
 
-// The 26/12 id counts and every id name below were hand-verified against the live board's
+// The 25/12 id counts and every id name below were hand-verified against the live board's
 // raw hex independently of this decoder.
 void TstPackageRtDecoder::goldenVectors_headerFromLiveBoard()
 {
     PackageRtDecoder dec;
-    QCOMPARE(dec.handleAppData(goldenBytes(kGoldenIds472), 1LL).kind, PackageRtDecoder::NoResult);
+    QCOMPARE(dec.handleAppData(goldenBytes(kGoldenIds464), 1LL).kind, PackageRtDecoder::NoResult);
 
     PackageRtDecoder::Result r = dec.handleAppData(goldenBytes(kGoldenInfo58), 1785312345678LL);
     QCOMPARE(r.kind, PackageRtDecoder::HeaderLine);
 
-    QCOMPARE(dec.idleIds().size(), 26);
+    QCOMPARE(dec.idleIds().size(), 25);
     QCOMPARE(dec.runtimeIds().size(), 12);
 
     static const char *idleIdsExpected[] = {
-        "agr.fade", "agr.g_cmd", "agr.gates", "agr.residual", "agr.valid_frac", "agr.weight",
-        "agr.chord", "agr.node_crc", "pitch", "balance_pitch", "roll", "erpm", "speed",
-        "duty_cycle", "batt_voltage"
+        "agr.q", "agr.grade", "agr.gates", "agr.clear_nose", "agr.clear_tail", "agr.sum_resid",
+        "agr.node_crc", "pitch", "balance_pitch", "roll", "erpm", "speed", "duty_cycle",
+        "batt_voltage"
     };
     for (size_t i = 0; i < sizeof(idleIdsExpected) / sizeof(idleIdsExpected[0]); i++) {
         QVERIFY2(dec.idleIds().contains(QString(idleIdsExpected[i])), idleIdsExpected[i]);
@@ -424,33 +423,38 @@ void TstPackageRtDecoder::goldenVectors_headerFromLiveBoard()
     QCOMPARE(pkg["name"].toString(), QString("Refloat"));
     QCOMPARE(pkg["version"].toString(), QString("1.3.0"));
     QCOMPARE(pkg["suffix"].toString(), QString("beta2"));
-    QCOMPARE(pkg["git"].toString(), QString("a3723b92"));
+    QCOMPARE(pkg["git"].toString(), QString("7e49d0da"));
     QCOMPARE(pkg["tick_rate_hz"].toInt(), 10000);
     QCOMPARE(pkg["recorder_capable"].toBool(), false);
 
-    QCOMPARE(o["fields_idle"].toArray().size(), 26);
+    QCOMPARE(o["fields_idle"].toArray().size(), 25);
     QCOMPARE(o["fields_runtime"].toArray().size(), 12);
 }
 
 void TstPackageRtDecoder::goldenVectors_idleSampleFromLiveBoard()
 {
     PackageRtDecoder dec;
-    dec.handleAppData(goldenBytes(kGoldenIds472), 1LL);
+    dec.handleAppData(goldenBytes(kGoldenIds464), 1LL);
 
-    PackageRtDecoder::Result r = dec.handleAppData(goldenBytes(kGoldenSampleIdle71), 2LL);
+    PackageRtDecoder::Result r = dec.handleAppData(goldenBytes(kGoldenSampleIdle69), 2LL);
     QCOMPARE(r.kind, PackageRtDecoder::SampleLine);
 
     const QJsonObject o = decodedObject(r.line);
     QCOMPARE(o["type"].toString(), QString("sample"));
-    QCOMPARE(qint64(o["pkg_ticks"].toDouble()), 179814LL);
+    QCOMPARE(qint64(o["pkg_ticks"].toDouble()), 916896LL);
+    QCOMPARE(o["state"].toInt(), 2);
 
     // A spread of idle values, hand-decoded from the raw hex: enough that a field dropped,
     // duplicated, or shifted by one in the idle-id walk would land on the wrong float16.
-    QCOMPARE(float(o["pitch"].toDouble()), 20.53125f);
-    QCOMPARE(float(o["batt_voltage"].toDouble()), 122.0f);
-    QCOMPARE(float(o["control.freq"].toDouble()), 835.0f);
-    QCOMPARE(float(o["agr.gates"].toDouble()), 11.0f);
-    QCOMPARE(float(o["agr.node_crc"].toDouble()), 122.0f);   // last idle id: catches a fencepost
+    QCOMPARE(float(o["pitch"].toDouble()), 21.015625f);
+    QCOMPARE(float(o["batt_voltage"].toDouble()), 115.9375f);
+    QCOMPARE(float(o["control.freq"].toDouble()), 834.0f);
+    QCOMPARE(float(o["agr.gates"].toDouble()), 35.0f);
+    QCOMPARE(float(o["agr.node_crc"].toDouble()), 38.0f);   // last idle id: catches a fencepost
+    // Board on its tail, no sane range yet: the chord rides the wire as a half-float NaN and
+    // reaches the line as null, which the align tooling reads as missing.
+    QVERIFY(o.contains("agr.q"));
+    QVERIFY(o["agr.q"].isNull());
 
     QCOMPARE(o["alerts"].toInt(), 0);
     QCOMPARE(o["fw_fault"].toInt(), 0);
@@ -463,30 +467,30 @@ void TstPackageRtDecoder::goldenVectors_idleSampleFromLiveBoard()
 void TstPackageRtDecoder::goldenVectors_runningSampleFromLiveBoard()
 {
     PackageRtDecoder dec;
-    dec.handleAppData(goldenBytes(kGoldenIds472), 1LL);
+    dec.handleAppData(goldenBytes(kGoldenIds464), 1LL);
 
-    PackageRtDecoder::Result r = dec.handleAppData(goldenBytes(kGoldenSampleRunning95), 3LL);
+    PackageRtDecoder::Result r = dec.handleAppData(goldenBytes(kGoldenSampleRunning93), 3LL);
     QCOMPARE(r.kind, PackageRtDecoder::SampleLine);
 
     const QJsonObject o = decodedObject(r.line);
-    QCOMPARE(qint64(o["pkg_ticks"].toDouble()), 786706LL);
+    QCOMPARE(qint64(o["pkg_ticks"].toDouble()), 3153103LL);
 
     QCOMPARE(o["mode"].toInt(), 0);
     QCOMPARE(o["state"].toInt(), 3);
-    // Byte-verified against the raw hex (mask/extraFlags/ticks[4]/stateFlags[4] = ...03 c0 10
-    // 10): state_flags is 0x03c01010. The capture doc's hand-decode note says 0x03c00010 --
-    // a one-nibble transcription slip there, not a decoder bug; state/mode (top byte) match.
-    QCOMPARE(o["state_flags"].toString(), QString("0x03c01010"));
+    QCOMPARE(o["footpad"].toInt(), 3);
+    QCOMPARE(o["state_flags"].toString(), QString("0x03c00010"));
 
-    QCOMPARE(float(o["pitch"].toDouble()), 3.376953125f);
-    QCOMPARE(float(o["batt_voltage"].toDouble()), 122.0f);
-    QCOMPARE(float(o["agr.gates"].toDouble()), 9.0f);   // differs from the idle sample's 11.0
+    QCOMPARE(float(o["pitch"].toDouble()), -0.12548828125f);
+    QCOMPARE(float(o["batt_voltage"].toDouble()), 115.9375f);
+    QCOMPARE(float(o["agr.gates"].toDouble()), 63.0f);   // differs from the idle sample's 35.0
+    QCOMPARE(float(o["agr.q"].toDouble()), -0.10150146484375f);
 
     QVERIFY(o.contains("setpoint"));
-    QCOMPARE(float(o["setpoint"].toDouble()), 3.72265625f);
-    QCOMPARE(float(o["balance_current"].toDouble()), 5.8125f);
+    QCOMPARE(float(o["setpoint"].toDouble()), 0.0f);
+    QCOMPARE(float(o["balance_current"].toDouble()), 2.458984375f);
     QCOMPARE(float(o["atr.transition_boost"].toDouble()), 1.0f);
     QVERIFY(o.contains("agr.setpoint"));
+    QCOMPARE(float(o["booster.torque"].toDouble()), 0.0f);   // last runtime id: fencepost
 
     QCOMPARE(o["alerts"].toInt(), 0);
     QCOMPARE(o["fw_fault"].toInt(), 0);
