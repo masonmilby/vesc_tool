@@ -312,7 +312,6 @@ void TstPackageRtDecoder::header_emittedWhenInfoAndIdsBothPresent()
     PackageRtDecoder::Result r = dec.handleAppData(infoMessage(), 1785312345678LL);
     QCOMPARE(r.kind, PackageRtDecoder::HeaderLine);
     QCOMPARE(dec.isReady(), true);
-    QCOMPARE(dec.lastHeaderLine(), r.line);
 
     const QJsonObject o = decodedObject(r.line);
     QCOMPARE(o["type"].toString(), QString("header"));

@@ -1,4 +1,5 @@
 #include "httpstatsserver.h"
+#include "packagertdecoder.h"
 #include <QHostAddress>
 #include <QJsonObject>
 #include <QJsonArray>
@@ -8,8 +9,10 @@
 #include <QDir>
 #include <QDateTime>
 
-static constexpr int kPollIntervalMs   = 200;  // 5 Hz
-static constexpr int kClientIdleTimeMs = 5000; // stop polling if no client poll within this window
+static constexpr int kPollIntervalMs   = 200;
+// Polling stops once no / or /stats client has asked within this window, so a closed watch
+// app costs zero BLE traffic.
+static constexpr int kClientIdleTimeMs = 5000;
 static constexpr int kDefaultRtRateHz     = 10;
 static constexpr int kMinRtRateHz         = 1;
 static constexpr int kMaxRtRateHz         = 100;
@@ -17,11 +20,16 @@ static constexpr int kStreamBufferCapByte = 256 * 1024;
 
 // /term. The command is sent only after a fresh sample shows the board not running; no
 // sample inside the wait refuses too, so the check fails closed. A reply is complete once
-// the board's prints pause for the quiet window, and never later than the cap.
+// the board's prints pause for the quiet window, and never later than the cap: a multi-line
+// reply arrives one packet per line, and BLE spaces them unpredictably.
 static constexpr int kTermSampleWaitMs    = 500;
 static constexpr int kTermQuietMs         = 250;
 static constexpr int kTermCapMs           = 2000;
 static constexpr int kRefloatStateRunning = 3;   // Refloat RunState STATE_RUNNING
+
+// ------------------------------------------------------------------
+// HTTP replies
+// ------------------------------------------------------------------
 
 static QByteArray httpReason(int status)
 {
@@ -55,6 +63,10 @@ static QByteArray errorJson(const char *error)
     o["error"] = error;
     return QJsonDocument(o).toJson(QJsonDocument::Compact);
 }
+
+// ------------------------------------------------------------------
+// Server lifecycle
+// ------------------------------------------------------------------
 
 HttpStatsServer::HttpStatsServer(QObject *parent) : QObject(parent)
 {
@@ -111,6 +123,10 @@ bool HttpStatsServer::startServer(int port)
     if (mServer->isListening()) {
         return true;
     }
+    // Loopback only, so nothing leaves the phone and watch: the bind is the one thing making
+    // the endpoints' missing auth and permissive CORS safe. If PebbleKit JS ever loses
+    // cross-app loopback, the fallback is AnyIPv4 with the bridge on the phone's LAN IP, which
+    // trades that safety away and brings Android's LAN-permission prompt.
     bool res = mServer->listen(QHostAddress::LocalHost, port);
     if (res) {
         mPollTimer->start();
@@ -148,6 +164,10 @@ QString HttpStatsServer::errorString() const
     return mServer->errorString();
 }
 
+// ------------------------------------------------------------------
+// /stats
+// ------------------------------------------------------------------
+
 void HttpStatsServer::setValues(const SETUP_VALUES &values)
 {
     mValues = values;
@@ -160,6 +180,7 @@ void HttpStatsServer::setConnected(bool connected)
     mConnected = connected;
 }
 
+// pebble_vesc's src/pkjs/index.js in onewheel retypes these keys.
 QByteArray HttpStatsServer::buildJson() const
 {
     QJsonObject o;
@@ -183,6 +204,10 @@ QByteArray HttpStatsServer::buildJson() const
     o["num_vescs"]     = mValues.num_vescs;
     return QJsonDocument(o).toJson(QJsonDocument::Compact);
 }
+
+// ------------------------------------------------------------------
+// Telemetry sinks
+// ------------------------------------------------------------------
 
 bool HttpStatsServer::sinksActive() const
 {
@@ -333,12 +358,10 @@ void HttpStatsServer::publishLine(const QByteArray &line)
         if (dropped > 0) {
             // A dropped-lines notice is its own line, so sample lines stay byte-identical
             // across every sink.
-            QByteArray notice = "{\"type\":\"event\",\"t\":";
-            notice += QByteArray::number(QDateTime::currentMSecsSinceEpoch());
-            notice += ",\"event\":\"dropped\",\"n\":";
-            notice += QByteArray::number(qulonglong(dropped));
-            notice += "}\n";
-            sock->write(notice);
+            QJsonObject n;
+            n["n"] = double(dropped);
+            sock->write(PackageRtDecoder::eventLine(
+                "dropped", QDateTime::currentMSecsSinceEpoch(), n));
         }
 
         sock->write(line);
@@ -400,14 +423,15 @@ void HttpStatsServer::handleRtRequest(QTcpSocket *sock, const QByteArray &reques
     if (!mHeaderLine.isEmpty()) {
         sock->write(mHeaderLine);
     } else {
-        QByteArray waiting = "{\"type\":\"event\",\"t\":";
-        waiting += QByteArray::number(QDateTime::currentMSecsSinceEpoch());
-        waiting += ",\"event\":\"waiting\"}\n";
-        sock->write(waiting);
+        sock->write(PackageRtDecoder::eventLine("waiting", QDateTime::currentMSecsSinceEpoch()));
     }
 
     emitSinksActive();
 }
+
+// ------------------------------------------------------------------
+// Request routing
+// ------------------------------------------------------------------
 
 void HttpStatsServer::newConnection()
 {
@@ -429,6 +453,8 @@ void HttpStatsServer::newConnection()
                 path.truncate(q);
             }
 
+            // /rt runs off the interface's own poll timer and returns before the client-poll
+            // stamp below, so an /rt recorder alone leaves /stats stale.
             if (path == "/rt") {
                 handleRtRequest(sock, req);
                 return;
@@ -455,6 +481,10 @@ void HttpStatsServer::newConnection()
         connect(sock, &QTcpSocket::disconnected, sock, &QTcpSocket::deleteLater);
     }
 }
+
+// ------------------------------------------------------------------
+// /term
+// ------------------------------------------------------------------
 
 void HttpStatsServer::handleTermRequest(QTcpSocket *sock, const QByteArray &request)
 {

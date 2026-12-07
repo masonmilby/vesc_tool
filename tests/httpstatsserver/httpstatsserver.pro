@@ -10,6 +10,8 @@ TARGET = tst_httpstatsserver
 INCLUDEPATH += ../..
 
 SOURCES += tst_httpstatsserver.cpp \
-    ../../httpstatsserver.cpp
+    ../../httpstatsserver.cpp \
+    ../../packagertdecoder.cpp
 
-HEADERS += ../../httpstatsserver.h
+HEADERS += ../../httpstatsserver.h \
+    ../../packagertdecoder.h

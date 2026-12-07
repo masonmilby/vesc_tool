@@ -5,8 +5,6 @@
 #include <QJsonObject>
 #include <QStringList>
 
-// Decodes Refloat's custom-app-data realtime channel into finished NDJSON lines.
-//
 // This class is the only place that knows Refloat's frame layout. It depends on QtCore
 // alone so that tests/ can link it without the rest of VESC Tool.
 class PackageRtDecoder
@@ -44,9 +42,6 @@ public:
     QStringList idleIds() const;
     QStringList runtimeIds() const;
 
-    // The last header line built, so a stream client connecting mid-session gets one.
-    QByteArray lastHeaderLine() const;
-
     // Refloat's custom-app-data package id; also used outside this class to gate raw dumps.
     static const quint8 kPackageId = 101;
 
@@ -54,7 +49,8 @@ public:
     static QByteArray requestIds();
     static QByteArray requestSample();
 
-    static QByteArray eventLine(const QString &event, qint64 hostEpochMs);
+    static QByteArray eventLine(const QString &event, qint64 hostEpochMs,
+                                const QJsonObject &extra = QJsonObject());
 
     static float float16ToFloat(quint16 h);
 
@@ -75,7 +71,6 @@ private:
     QJsonObject mPkgInfo;
     QStringList mIdleIds;
     QStringList mRuntimeIds;
-    QByteArray mLastHeaderLine;
 };
 
 #endif // PACKAGERTDECODER_H

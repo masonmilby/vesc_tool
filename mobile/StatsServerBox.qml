@@ -37,6 +37,8 @@ Item {
             Layout.fillWidth: true
         }
 
+        // 65103 sits just past VESC Tool's own ports (65101 TCP hub, 65102 bridge, 65109 UDP
+        // broadcast). onewheel's pebble_vesc retypes it in src/pkjs/index.js and its justfile.
         SpinBox {
             id: portBox
             from: 0

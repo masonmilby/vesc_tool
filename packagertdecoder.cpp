@@ -4,9 +4,18 @@
 #include <QJsonArray>
 #include <string.h>
 
+// Stock Refloat dispatches these realtime commands outside the data_recorder_has_capability
+// gate that blocks its data recorder, so /rt needs no custom Refloat build.
 static const quint8 kCmdInfo = 0;
 static const quint8 kCmdRealtimeData = 31;
 static const quint8 kCmdRealtimeDataIds = 32;
+
+static const char *const kErrTruncatedIds = "truncated id list";
+static const char *const kErrFrameLayout = "frame layout mismatch";
+
+// ------------------------------------------------------------------
+// Decoder state
+// ------------------------------------------------------------------
 
 PackageRtDecoder::PackageRtDecoder()
 {
@@ -21,7 +30,6 @@ void PackageRtDecoder::reset()
     mPkgInfo = QJsonObject();
     mIdleIds.clear();
     mRuntimeIds.clear();
-    mLastHeaderLine.clear();
 }
 
 bool PackageRtDecoder::isReady() const
@@ -44,10 +52,9 @@ QStringList PackageRtDecoder::runtimeIds() const
     return mRuntimeIds;
 }
 
-QByteArray PackageRtDecoder::lastHeaderLine() const
-{
-    return mLastHeaderLine;
-}
+// ------------------------------------------------------------------
+// Requests
+// ------------------------------------------------------------------
 
 QByteArray PackageRtDecoder::requestInfo()
 {
@@ -74,6 +81,10 @@ QByteArray PackageRtDecoder::requestSample()
     b.append(char(kCmdRealtimeData));
     return b;
 }
+
+// ------------------------------------------------------------------
+// Line building
+// ------------------------------------------------------------------
 
 float PackageRtDecoder::float16ToFloat(quint16 h)
 {
@@ -115,9 +126,10 @@ QByteArray PackageRtDecoder::toLine(const QJsonObject &o)
     return b;
 }
 
-QByteArray PackageRtDecoder::eventLine(const QString &event, qint64 hostEpochMs)
+QByteArray PackageRtDecoder::eventLine(const QString &event, qint64 hostEpochMs,
+                                       const QJsonObject &extra)
 {
-    QJsonObject o;
+    QJsonObject o = extra;
     o["type"] = "event";
     o["t"] = hostEpochMs;
     o["event"] = event;
@@ -150,6 +162,10 @@ QStringList PackageRtDecoder::readStringList(const QByteArray &p, int *ind, bool
     return out;
 }
 
+// ------------------------------------------------------------------
+// Replies
+// ------------------------------------------------------------------
+
 PackageRtDecoder::Result PackageRtDecoder::handleIds(const QByteArray &p, qint64 hostEpochMs)
 {
     int ind = 0;
@@ -157,12 +173,12 @@ PackageRtDecoder::Result PackageRtDecoder::handleIds(const QByteArray &p, qint64
 
     const QStringList idle = readStringList(p, &ind, &ok);
     if (!ok) {
-        return errorResult("truncated id list", QJsonObject(), hostEpochMs);
+        return errorResult(kErrTruncatedIds, QJsonObject(), hostEpochMs);
     }
 
     const QStringList runtime = readStringList(p, &ind, &ok);
     if (!ok) {
-        return errorResult("truncated id list", QJsonObject(), hostEpochMs);
+        return errorResult(kErrTruncatedIds, QJsonObject(), hostEpochMs);
     }
 
     mIdleIds = idle;
@@ -258,7 +274,7 @@ PackageRtDecoder::Result PackageRtDecoder::handleSample(const QByteArray &p, qin
         extra["expected"] = 10;
         extra["actual"] = p.size();
         mSuppressSamples = true;
-        return errorResult("frame layout mismatch", extra, hostEpochMs);
+        return errorResult(kErrFrameLayout, extra, hostEpochMs);
     }
 
     const quint8 mask = quint8(p.at(0));
@@ -272,12 +288,14 @@ PackageRtDecoder::Result PackageRtDecoder::handleSample(const QByteArray &p, qin
         + (charging ? 4 : 0)
         + (hasAlerts ? 9 : 0);
 
+    // A shorter frame fails loud; a longer one passes, since a newer Refloat may append to the
+    // trailer.
     if (p.size() < expected) {
         QJsonObject extra;
         extra["expected"] = expected;
         extra["actual"] = p.size();
         mSuppressSamples = true;
-        return errorResult("frame layout mismatch", extra, hostEpochMs);
+        return errorResult(kErrFrameLayout, extra, hostEpochMs);
     }
 
     const quint8 extraFlags = quint8(p.at(1));
@@ -297,6 +315,8 @@ PackageRtDecoder::Result PackageRtDecoder::handleSample(const QByteArray &p, qin
     o["t"] = hostEpochMs;
     o["pkg_ticks"] = double(ticks);
 
+    // Enumerated fields ship as integers: Refloat owns those enums, and a name table here would
+    // be a copy free to drift.
     o["mode"] = int((stateFlags >> 28) & 0x3);
     o["state"] = int((stateFlags >> 24) & 0x3);
     o["footpad"] = int((stateFlags >> 22) & 0x3);
@@ -310,6 +330,8 @@ PackageRtDecoder::Result PackageRtDecoder::handleSample(const QByteArray &p, qin
     o["state_flags"] = QString("0x%1").arg(stateFlags, 8, 16, QChar('0'));
     o["recording"] = (extraFlags & 0x01) != 0;
 
+    // Keys are the board's own field-id strings, so this file holds no field table to drift
+    // from Refloat's rt_data.h.
     for (int i = 0; i < mIdleIds.size(); i++) {
         const quint16 raw = (quint16(quint8(p.at(ind))) << 8) | quint8(p.at(ind + 1));
         ind += 2;
@@ -367,17 +389,17 @@ PackageRtDecoder::Result PackageRtDecoder::maybeHeader(qint64 hostEpochMs)
 
     QJsonObject o;
     o["type"] = "header";
+    // onewheel's esp_tof/tools/align_logs.py reads these lines; a schema change is a change to
+    // that contract.
     o["schema"] = 1;
     o["t"] = hostEpochMs;
     o["pkg"] = mPkgInfo;
     o["fields_idle"] = idle;
     o["fields_runtime"] = runtime;
 
-    mLastHeaderLine = toLine(o);
-
     Result r;
     r.kind = HeaderLine;
-    r.line = mLastHeaderLine;
+    r.line = toLine(o);
     return r;
 }
 

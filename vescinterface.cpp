@@ -54,6 +54,7 @@
 // Retry cadence for the rt-data handshake (COMMAND_INFO + ids), independent of the
 // client-selectable sample rate: sized for a slow link (BLE), not USB.
 static constexpr int kRtHandshakeIntervalMs = 500;
+static const char *const kRecordTelemetryTitle = "Record Telemetry";
 
 VescInterface::VescInterface(QObject *parent) : QObject(parent)
 {
@@ -263,7 +264,7 @@ VescInterface::VescInterface(QObject *parent) : QObject(parent)
     connect(mHttpStatsServer, &HttpStatsServer::recordFailed, this, [this](QString reason) {
         // The sink is already closed by the time this fires; surface it the same way as
         // every other user-visible problem, and let an attached /rt consumer see it too.
-        emitMessageDialog("Record Telemetry",
+        emitMessageDialog(kRecordTelemetryTitle,
                           "Telemetry recording stopped: " + reason,
                           false, false);
         mHttpStatsServer->publishLine(PackageRtDecoder::eventLine(
@@ -3076,11 +3077,6 @@ bool VescInterface::statsServerIsRunning()
     return mHttpStatsServer->isServerRunning();
 }
 
-int VescInterface::statsRtRateHz()
-{
-    return mHttpStatsServer->targetRateHz();
-}
-
 void VescInterface::setStatsRtRateHz(int hz)
 {
     mHttpStatsServer->setTargetRateHz(hz);
@@ -3090,7 +3086,7 @@ bool VescInterface::openStatsRecordFile(QString outDirectory)
 {
     const bool res = mHttpStatsServer->openRecordFile(outDirectory);
     if (!res) {
-        emitMessageDialog("Record Telemetry",
+        emitMessageDialog(kRecordTelemetryTitle,
                           "Could not open a telemetry file in: " + outDirectory,
                           false, false);
     }
